@@ -659,7 +659,7 @@ bool decoderFFLIBVA::readBackBuffer(AVFrame *decodedFrame, ADMCompressedImage *i
         out->Pts =
             decodedFrame->pts; // not usable with AV1 where decoder may output multiple pictures per packet (or none)
     out->flags = admFrameTypeFromLav(decodedFrame);
-    out->_range = (decodedFrame->color_range == AVCOL_RANGE_JPEG) ? ADM_COL_RANGE_JPEG : ADM_COL_RANGE_MPEG;
+    _parent->cloneColorInfo(decodedFrame, out); // range, primaries, transfer, matrix, chroma location, HDR metadata
     out->refType = ADM_HW_LIBVA;
     out->refDescriptor.refCodec = this;
     ADM_vaSurface *img = (ADM_vaSurface *)(decodedFrame->data[0]);

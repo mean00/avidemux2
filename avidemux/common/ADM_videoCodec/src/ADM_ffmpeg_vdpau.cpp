@@ -500,7 +500,7 @@ bool decoderFFVDPAU::readBackBuffer(AVFrame *decodedFrame, ADMCompressedImage *i
 
     out->Pts = decodedFrame->pts;
     out->flags = admFrameTypeFromLav(decodedFrame);
-    out->_range = (decodedFrame->color_range == AVCOL_RANGE_JPEG) ? ADM_COL_RANGE_JPEG : ADM_COL_RANGE_MPEG;
+    _parent->cloneColorInfo(decodedFrame, out); // range, primaries, transfer, matrix, chroma location, HDR metadata
     return true;
 }
 

@@ -84,6 +84,7 @@ protected:
            uint32_t     _threads;
            ADM_acceleratedDecoderFF *hwDecoder;
            bool         _blacklistHwDecoder;
+           bool         doviProfile5Warned;
            decoderFF_param_t decoderFF_params;
 
 protected:

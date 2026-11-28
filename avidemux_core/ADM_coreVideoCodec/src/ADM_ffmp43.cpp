@@ -17,6 +17,10 @@
 
 #include "ADM_default.h"
 #include "ADM_ffmp43.h"
+extern "C"
+{
+#include "libavutil/dovi_meta.h" // only needed here, not installed with the public headers
+}
 #include "DIA_coreToolkit.h"
 #include "prefs.h"
 #include "fourcc.h"
@@ -111,6 +115,9 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
     ADM_colorSpace cs = admColSpcFromLav(src->colorspace);
     if (cs != ADM_COL_SPC_UNSPECIFIED)
         out->_colorSpace = cs;
+    ADM_chromaLocation cl = validateChromaLocation(src->chroma_location);
+    if (cl != ADM_CHROMA_LOC_UNSPECIFIED)
+        out->_chromaLoc = cl;
     }
 #ifdef ADM_DEBUG
     if (out->_colorPrim == ADM_COL_PRI_UNSPECIFIED)
@@ -120,6 +127,10 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
     if (out->_colorSpace == ADM_COL_SPC_UNSPECIFIED)
         ADM_warning("Unspecified colorspace\n");
 #endif
+
+    // Dynamic metadata (HDR10+, Dolby Vision) is per frame: never carry it over from a previous frame.
+    // Static metadata (mastering display, content light level) is kept, it may come from the container.
+    out->_hdrInfo.resetDynamic();
 
     // process side data
     for (int i = 0; i < src->nb_side_data; i++)
@@ -178,44 +189,101 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
                     if (sd->size < sizeof(AVDynamicHDRPlus))
                         break;
                     hdr_plus = (const AVDynamicHDRPlus *)sd->data;
-                    if (hdr_plus->num_windows > 0)
-                    {
-                        // CHEATING: assume num_windows==1; ATSC S34-301r2 A/341 Amendment – 2094-40 says: "The value of num_windows shall be 1."
-                        //           ignore bullshit parameters, like "elliptical pixel selector"; hope it's ok :)
-                        for (int rgb=0; rgb<3; rgb++)
-                        {
-                            out->_hdrInfo.maxSCL[rgb] = av_q2d(hdr_plus->params[0].maxscl[rgb]);
-                        }
-                        out->_hdrInfo.avgMaxRGB = av_q2d(hdr_plus->params[0].average_maxrgb);
-                        if (hdr_plus->params[0].tone_mapping_flag)
-                        {
-                            out->_hdrInfo.kneePoint[0] = av_q2d(hdr_plus->params[0].knee_point_x);
-                            out->_hdrInfo.kneePoint[1] = av_q2d(hdr_plus->params[0].knee_point_y);
-                        }
-                        if (hdr_plus->params[0].num_bezier_curve_anchors > 0)
-                        {
-                            for (int b=0; b<hdr_plus->params[0].num_bezier_curve_anchors; b++)
-                            {
-                                if (b >= 15)
-                                    break;
-                                out->_hdrInfo.bezierCurveAnchors[b] = av_q2d(hdr_plus->params[0].bezier_curve_anchors[b]);
-                            }
-                        }
-                        if (hdr_plus->params[0].color_saturation_mapping_flag)
-                        {
-                            out->_hdrInfo.colorSaturationWeight = av_q2d(hdr_plus->params[0].color_saturation_weight);
-                        }
-                    }
-                    out->_hdrInfo.targetMaxLuminance = av_q2d(hdr_plus->targeted_system_display_maximum_luminance);
-#ifdef ADM_DEBUG
-                    ADM_info("HDR maxSCL: %f, %f, %f\n",out->_hdrInfo.maxSCL[0],out->_hdrInfo.maxSCL[1],out->_hdrInfo.maxSCL[2]);
-                    ADM_info("HDR avgMaxRGB: %f\n",out->_hdrInfo.avgMaxRGB);
-                    ADM_info("HDR kneePoint: %f, %f\n",out->_hdrInfo.kneePoint[0],out->_hdrInfo.kneePoint[1]);
-                    ADM_info("HDR colorSaturationWeight: %f\n",out->_hdrInfo.colorSaturationWeight);
-                    ADM_info("HDR targetMaxLuminance: %f\n",out->_hdrInfo.targetMaxLuminance);
-#endif
+                    if (hdr_plus->num_windows < 1)
+                        break;
+                    // CHEATING: assume num_windows==1; ATSC S34-301r2 A/341 Amendment – 2094-40 says: "The value of num_windows shall be 1."
+                    //           ignore bullshit parameters, like "elliptical pixel selector"; hope it's ok :)
+                    ADM_HDR_Info *h = &out->_hdrInfo;
+                    const AVHDRPlusColorTransformParams *p = &hdr_plus->params[0];
+                    h->hdr10PlusAppVersion = hdr_plus->application_version;
+                    h->targetMaxLuminance = av_q2d(hdr_plus->targeted_system_display_maximum_luminance);
+                    for (int rgb=0; rgb<3; rgb++)
+                        h->maxSCL[rgb] = av_q2d(p->maxscl[rgb]);
+                    h->avgMaxRGB = av_q2d(p->average_maxrgb);
 
-                    //other fields are not implemented as of ATSC S34-301r2 A/341 Amendment – 2094-40 
+                    int np = p->num_distribution_maxrgb_percentiles;
+                    if (np > ADM_HDR_MAX_PERCENTILES)
+                        np = ADM_HDR_MAX_PERCENTILES;
+                    h->numPercentiles = np;
+                    for (int k=0; k<np; k++)
+                    {
+                        h->percentilePercentage[k] = p->distribution_maxrgb[k].percentage;
+                        h->percentileMaxRGB[k] = av_q2d(p->distribution_maxrgb[k].percentile);
+                    }
+                    h->fractionBrightPixels = av_q2d(p->fraction_bright_pixels);
+
+                    if (p->tone_mapping_flag)
+                    {
+                        h->toneMappingFlag = true;
+                        h->kneePoint[0] = av_q2d(p->knee_point_x);
+                        h->kneePoint[1] = av_q2d(p->knee_point_y);
+                        int na = p->num_bezier_curve_anchors;
+                        if (na > ADM_HDR_MAX_BEZIER_ANCHORS)
+                            na = ADM_HDR_MAX_BEZIER_ANCHORS;
+                        h->numBezierAnchors = na;
+                        for (int b=0; b<na; b++)
+                            h->bezierCurveAnchors[b] = av_q2d(p->bezier_curve_anchors[b]);
+                    }
+                    if (p->color_saturation_mapping_flag)
+                        h->colorSaturationWeight = av_q2d(p->color_saturation_weight);
+#ifdef ADM_DEBUG
+                    ADM_info("HDR10+ application version: %d\n",h->hdr10PlusAppVersion);
+                    ADM_info("HDR maxSCL: %f, %f, %f\n",h->maxSCL[0],h->maxSCL[1],h->maxSCL[2]);
+                    ADM_info("HDR avgMaxRGB: %f\n",h->avgMaxRGB);
+                    ADM_info("HDR percentiles: %d\n",h->numPercentiles);
+                    ADM_info("HDR tone mapping flag: %d, kneePoint: %f, %f, anchors: %d\n",(int)h->toneMappingFlag,h->kneePoint[0],h->kneePoint[1],h->numBezierAnchors);
+                    ADM_info("HDR colorSaturationWeight: %f\n",h->colorSaturationWeight);
+                    ADM_info("HDR targetMaxLuminance: %f\n",h->targetMaxLuminance);
+#endif
+                    //other fields are not implemented as of ATSC S34-301r2 A/341 Amendment – 2094-40
+                }
+                break;
+            case AV_FRAME_DATA_DOVI_METADATA:
+                {
+                    // The full allocation is larger than sizeof(AVDOVIMetadata): the struct only holds
+                    // the offsets of the header/mapping/color/ext blocks that follow it.
+                    const AVDOVIMetadata *dovi = (const AVDOVIMetadata *)sd->data;
+                    if (sd->size < sizeof(AVDOVIMetadata))
+                        break;
+                    ADM_HDR_Info *h = &out->_hdrInfo;
+                    const AVDOVIRpuDataHeader *hdr = av_dovi_get_header(dovi);
+                    const AVDOVIColorMetadata *color = av_dovi_get_color(dovi);
+                    // Same heuristic as FFmpeg's ff_dovi_guess_profile_hevc(); we do not pass the
+                    // container's DOVI configuration record to the decoder, so this is all we have.
+                    int profile = 0;
+                    switch (hdr->vdr_rpu_profile)
+                    {
+                        case 0:
+                            if (hdr->bl_video_full_range_flag)
+                                profile = 5;
+                            break;
+                        case 1:
+                            if (hdr->el_spatial_resampling_filter_flag && !hdr->disable_residual_flag)
+                                profile = (hdr->vdr_bit_depth == 12) ? 7 : 4;
+                            else
+                                profile = 8;
+                            break;
+                        default: break;
+                    }
+                    if (profile == 5 && !doviProfile5Warned)
+                    {
+                        ADM_warning("Dolby Vision profile 5 (IPT-PQ, no HDR10 base layer) is not supported, colors will be wrong.\n");
+                        doviProfile5Warned = true;
+                    }
+                    h->doviProfile = profile;
+                    h->doviSourceMinPQ = color->source_min_pq / 4095.0;
+                    h->doviSourceMaxPQ = color->source_max_pq / 4095.0;
+                    const AVDOVIDmData *l1 = av_dovi_find_level(dovi, 1);
+                    if (l1)
+                    {
+                        h->doviL1MinPQ = l1->l1.min_pq / 4095.0;
+                        h->doviL1MaxPQ = l1->l1.max_pq / 4095.0;
+                        h->doviL1AvgPQ = l1->l1.avg_pq / 4095.0;
+                    }
+#ifdef ADM_DEBUG
+                    ADM_info("Dolby Vision profile (guessed): %d, source PQ: %f..%f, L1 PQ min/max/avg: %f/%f/%f\n",
+                             profile, h->doviSourceMinPQ, h->doviSourceMaxPQ, h->doviL1MinPQ, h->doviL1MaxPQ, h->doviL1AvgPQ);
+#endif
                 }
                 break;
             default: break;
@@ -358,6 +426,7 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
     }
    hwDecoder=NULL;
     _blacklistHwDecoder = false;
+    doviProfile5Warned = false;
 }
 
 //_____________________________________________________
