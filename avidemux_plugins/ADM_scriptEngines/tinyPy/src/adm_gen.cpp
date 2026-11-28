@@ -761,7 +761,7 @@ static tp_obj zzpy_setCurrentPts(TP)
   int r = editor->setCurrentFramePts(p0);
   return tp_number(r);
 }
-// setHDRConfig -> int editor->setHDRConfig(int double double int int)
+// setHDRConfig -> int editor->setHDRConfig(int int int double double)
 static tp_obj zzpy_setHDRConfig(TP)
 {
   tp_obj self = tp_getraw(tp);
@@ -771,10 +771,10 @@ static tp_obj zzpy_setHDRConfig(TP)
   void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
 
   int p0 = pm.asInt();
-  double p1 = pm.asDouble();
-  double p2 = pm.asDouble();
-  int p3 = pm.asInt();
-  int p4 = pm.asInt();
+  int p1 = pm.asInt();
+  int p2 = pm.asInt();
+  double p3 = pm.asDouble();
+  double p4 = pm.asDouble();
   int r = editor->setHDRConfig(p0, p1, p2, p3, p4);
   return tp_number(r);
 }
@@ -1197,7 +1197,7 @@ static tp_obj zzpy__pyAvidemux_help(TP)
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t seekKeyFrame(int count)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setContainer(str container, couples)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setCurrentPts(double pts)\n");
-  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setHDRConfig(int toneMappingMethod, double saturationAdjust, double boostAdjust, int adaptiveRGB, int gamutMethod)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setHDRConfig(int toneMappingMethod, int gamutMethod, int peakDetection, double peakPercentile, double filmStrength)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setPostProc(int type, int strength, int swapuv)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setSourceTrackLanguage(int track, str language)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t videoCodec(str codec, couples)\n");

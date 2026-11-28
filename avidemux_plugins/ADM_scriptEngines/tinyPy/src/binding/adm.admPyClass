@@ -9,7 +9,7 @@
 /* METHOD */ int editor->isFileOpen:isFileOpen       (void)
 /* METHOD */ int editor->addSegment:addSegment        (int ref, double startRef, double duration)
 /* METHOD */ int editor->setPostProc:setPostProc      (int type, int strength, int swapuv)
-/* METHOD */ int editor->setHDRConfig:setHDRConfig    (int toneMappingMethod, double saturationAdjust, double boostAdjust, int adaptiveRGB, int gamutMethod)
+/* METHOD */ int editor->setHDRConfig:setHDRConfig    (int toneMappingMethod, int gamutMethod, int peakDetection, double peakPercentile, double filmStrength)
 /* METHOD */ int pyGetWidth:getWidth            (void)
 /* METHOD */ int pyGetHeight:getHeight          (void)
 /* METHOD */ int editor->getPARWidth:getPARWidth      (void)

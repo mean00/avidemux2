@@ -5,75 +5,71 @@
 //
 //
 
-// #include "xonfig.h"
 #include "ADM_default.h"
 
 #include "DIA_factory.h"
+#include "ADM_toneMapper.h"
 
-int DIA_getHDRParams(uint32_t *toneMappingMethod, float *saturationAdjust, float *boostAdjust, bool *adaptiveRGB,
-                     uint32_t *gamutMethod)
+int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *peakDetection, float *peakPercentile,
+                     float *filmStrength)
 {
-#ifdef EXPLAIN
-#define NB_ELEMS 6
-    diaElemReadOnlyText applicability(
-        NULL,
-        QT_TRANSLATE_NOOP("adm",
-                          "Changing the options above will results the editor jumping to the nearest prior key frame."),
-        NULL);
-#else
-#define NB_ELEMS 5
-#endif
     diaMenuEntry toneMapEntries[] = {
-        {0, QT_TRANSLATE_NOOP("adm", "Disabled"), NULL},
-        {1, QT_TRANSLATE_NOOP("adm", "Fast YUV"), NULL},
-        {2, QT_TRANSLATE_NOOP("adm", "RGB clipping"), NULL},
-        {3, QT_TRANSLATE_NOOP("adm", "RGB soft limit"), NULL},
-        {4, QT_TRANSLATE_NOOP("adm", "RGB Reinhard"), NULL},
-        {5, QT_TRANSLATE_NOOP("adm", "RGB Hable"), NULL}
-        //,{2,      QT_TRANSLATE_NOOP("adm","TODO"),NULL}
-    };
+        {ADM_HDR_TONEMAP_DISABLED, QT_TRANSLATE_NOOP("adm", "Disabled"), NULL},
+        {ADM_HDR_TONEMAP_SPLINE, QT_TRANSLATE_NOOP("adm", "Spline (default)"), NULL},
+        {ADM_HDR_TONEMAP_BT2390, QT_TRANSLATE_NOOP("adm", "ITU-R BT.2390 EETF"), NULL},
+        {ADM_HDR_TONEMAP_BT2446A, QT_TRANSLATE_NOOP("adm", "ITU-R BT.2446 Method A"), NULL},
+        {ADM_HDR_TONEMAP_ST2094_40, QT_TRANSLATE_NOOP("adm", "SMPTE ST 2094-40 (HDR10+)"), NULL},
+        {ADM_HDR_TONEMAP_ST2094_10, QT_TRANSLATE_NOOP("adm", "SMPTE ST 2094-10"), NULL},
+        {ADM_HDR_TONEMAP_REINHARD, QT_TRANSLATE_NOOP("adm", "Reinhard"), NULL},
+        {ADM_HDR_TONEMAP_MOBIUS, QT_TRANSLATE_NOOP("adm", "Mobius"), NULL},
+        {ADM_HDR_TONEMAP_HABLE, QT_TRANSLATE_NOOP("adm", "Hable (filmic)"), NULL},
+        {ADM_HDR_TONEMAP_GAMMA, QT_TRANSLATE_NOOP("adm", "Gamma"), NULL},
+        {ADM_HDR_TONEMAP_LINEAR, QT_TRANSLATE_NOOP("adm", "Linear (perceptual)"), NULL},
+        {ADM_HDR_TONEMAP_LINEAR_LIGHT, QT_TRANSLATE_NOOP("adm", "Linear light"), NULL},
+        {ADM_HDR_TONEMAP_CLIP, QT_TRANSLATE_NOOP("adm", "Clip"), NULL}};
 
-    ELEM_TYPE_FLOAT dSaturationAdjust = *saturationAdjust;
-    ELEM_TYPE_FLOAT dBoostAdjust = *boostAdjust;
+    diaMenuEntry gamutMapEntries[] = {
+        {ADM_HDR_GAMUT_PERCEPTUAL, QT_TRANSLATE_NOOP("adm", "Perceptual (default)"), NULL},
+        {ADM_HDR_GAMUT_RELATIVE, QT_TRANSLATE_NOOP("adm", "Relative colorimetric"), NULL},
+        {ADM_HDR_GAMUT_SATURATION, QT_TRANSLATE_NOOP("adm", "Saturation"), NULL},
+        {ADM_HDR_GAMUT_ABSOLUTE, QT_TRANSLATE_NOOP("adm", "Absolute colorimetric"), NULL},
+        {ADM_HDR_GAMUT_DESATURATE, QT_TRANSLATE_NOOP("adm", "Desaturate"), NULL},
+        {ADM_HDR_GAMUT_DARKEN, QT_TRANSLATE_NOOP("adm", "Darken"), NULL},
+        {ADM_HDR_GAMUT_CLIP, QT_TRANSLATE_NOOP("adm", "Clip"), NULL},
+        {ADM_HDR_GAMUT_LINEAR, QT_TRANSLATE_NOOP("adm", "Linear desaturation"), NULL},
+        {ADM_HDR_GAMUT_HIGHLIGHT, QT_TRANSLATE_NOOP("adm", "Highlight out of gamut pixels"), NULL}};
 
-    diaElemMenu menuToneMapHDR(toneMappingMethod, QT_TRANSLATE_NOOP("adm", "_Tone mapping:"),
-                               sizeof(toneMapEntries) / sizeof(diaMenuEntry), toneMapEntries);
-    diaElemFloatResettable floatSaturationHDR(&dSaturationAdjust, QT_TRANSLATE_NOOP("adm", "_Saturation:"), 0., 10.,
-                                              1.);
-    diaElemFloatResettable floatBoostHDR(&dBoostAdjust, QT_TRANSLATE_NOOP("adm", "_Boost (level multiplier):"), 0., 10.,
-                                         1.);
-    diaElemToggle adaptive(adaptiveRGB, QT_TRANSLATE_NOOP("adm", "_Adaptive RGB tonemappers"));
+    ELEM_TYPE_FLOAT dPercentile = *peakPercentile;
+    ELEM_TYPE_FLOAT dFilm = *filmStrength;
 
-    diaMenuEntry gamutMapEntries[] = {{0, QT_TRANSLATE_NOOP("adm", "Clipping"), NULL},
-                                      {1, QT_TRANSLATE_NOOP("adm", "Compression"), NULL}};
-    diaElemMenu menuGamutMapHDR(gamutMethod, QT_TRANSLATE_NOOP("adm", "_RGB out of gamut handling:"),
-                                sizeof(gamutMapEntries) / sizeof(diaMenuEntry), gamutMapEntries);
+    diaElemMenu menuToneMap(toneMappingMethod, QT_TRANSLATE_NOOP("adm", "_Tone mapping:"),
+                            sizeof(toneMapEntries) / sizeof(diaMenuEntry), toneMapEntries);
+    diaElemMenu menuGamutMap(gamutMethod, QT_TRANSLATE_NOOP("adm", "_Gamut mapping:"),
+                             sizeof(gamutMapEntries) / sizeof(diaMenuEntry), gamutMapEntries);
+    diaElemToggle togglePeak(peakDetection, QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection"),
+                             QT_TRANSLATE_NOOP("adm", "Measure the brightness of each frame, used where the video has no dynamic metadata"));
+    diaElemFloatResettable floatPercentile(&dPercentile, QT_TRANSLATE_NOOP("adm", "Peak _percentile:"), 90., 100.,
+                                           DEFAULT_PEAK_PERCENTILE_HDR,
+                                           QT_TRANSLATE_NOOP("adm", "100 uses the brightest pixel, 99.995 ignores small specular highlights"), 3);
+    diaElemFloatResettable floatFilm(&dFilm, QT_TRANSLATE_NOOP("adm", "_Film response strength:"), 0., 2.,
+                                     DEFAULT_FILM_STRENGTH_HDR,
+                                     QT_TRANSLATE_NOOP("adm", "0 preserves the chromaticity of highlights, higher values desaturate them towards white"));
 
+    // A menu holds at most MENU_MAX_lINK (32) links: 12 entries x 2 widgets.
+    // The film strength stays enabled, it has no effect while tone mapping is disabled.
     for (int i = 1; i < sizeof(toneMapEntries) / sizeof(diaMenuEntry); i++)
     {
-        menuToneMapHDR.link(toneMapEntries + i, 1, &floatSaturationHDR);
-        menuToneMapHDR.link(toneMapEntries + i, 1, &floatBoostHDR);
-        if (i < 2)
-            continue;
-        menuToneMapHDR.link(toneMapEntries + i, 1, &adaptive);
-        menuToneMapHDR.link(toneMapEntries + i, 1, &menuGamutMapHDR);
+        menuToneMap.link(toneMapEntries + i, 1, &menuGamutMap);
+        menuToneMap.link(toneMapEntries + i, 1, &togglePeak);
     }
+    togglePeak.link(1, &floatPercentile); // only one controller per element
 
-    diaElem *elems[NB_ELEMS] = {&menuToneMapHDR,
-                                &floatSaturationHDR,
-                                &floatBoostHDR,
-                                &adaptive,
-                                &menuGamutMapHDR
-#ifdef EXPLAIN
-                                ,
-                                &applicability
-#endif
-    };
+    diaElem *elems[] = {&menuToneMap, &menuGamutMap, &togglePeak, &floatPercentile, &floatFilm};
 
-    if (diaFactoryRun("HDR tone mapping", NB_ELEMS, elems))
+    if (diaFactoryRun(QT_TRANSLATE_NOOP("adm", "HDR tone mapping"), sizeof(elems) / sizeof(diaElem *), elems))
     {
-        *saturationAdjust = dSaturationAdjust;
-        *boostAdjust = dBoostAdjust;
+        *peakPercentile = dPercentile;
+        *filmStrength = dFilm;
         return 1;
     }
     return 0;
