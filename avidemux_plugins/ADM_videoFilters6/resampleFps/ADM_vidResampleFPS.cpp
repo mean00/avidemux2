@@ -147,7 +147,7 @@ resampleFps::resampleFps(  ADM_coreVideoFilter *previous,CONFcouple *setup) :
     }
     if(!frames[0]) frames[0]=new ADMImageDefault(info.width,info.height);
     if(!frames[1]) frames[1]=new ADMImageDefault(info.width,info.height);
-    motinp = new motin(info.width,info.height);
+    motinp = NULL;
     updateIncrement();
 }
 /**
@@ -159,7 +159,7 @@ resampleFps::~resampleFps()
     if(frames[0]) delete frames[0];
     if(frames[1]) delete frames[1];
     frames[0]=frames[1]=NULL;
-    delete motinp;
+    if (motinp) delete motinp;
 }
 /**
      \fn refill
@@ -269,6 +269,10 @@ again:
         else
         if (configuration.interpolation == 2)
         {
+            if (motinp == NULL)
+            {
+                motinp = new motin(info.width,info.height);
+            }
             if (!validMotionEstimation)
             {
                 motinp->estimateMotion(frames[0],frames[1]);
