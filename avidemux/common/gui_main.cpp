@@ -1537,29 +1537,30 @@ void A_setPostproc(void)
 #endif
 //
 extern int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *peakDetection, float *peakPercentile,
-                            float *filmStrength);
+                            float *filmStrength, uint32_t *quality);
 //
 void A_setHDRConfig(void)
 {
-    uint32_t method, gamutMethod;
+    uint32_t method, gamutMethod, quality;
     bool peakDetection;
     float peakPercentile, filmStrength;
     stagedActionSuccess = 0;
     if (!avifileinfo)
         return;
 
-    if (!video_body->getHDRConfig(&method, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength))
+    if (!video_body->getHDRConfig(&method, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength, &quality))
     {
         method = DEFAULT_TONEMAPPING_HDR;
         gamutMethod = DEFAULT_GAMUT_MAPPING_HDR;
         peakDetection = DEFAULT_PEAK_DETECTION_HDR;
         peakPercentile = DEFAULT_PEAK_PERCENTILE_HDR;
         filmStrength = DEFAULT_FILM_STRENGTH_HDR;
+        quality = DEFAULT_QUALITY_HDR;
     }
 
-    if (DIA_getHDRParams(&method, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength))
+    if (DIA_getHDRParams(&method, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength, &quality))
     {
-        video_body->setHDRConfig(method, gamutMethod, peakDetection, peakPercentile, filmStrength);
+        video_body->setHDRConfig(method, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
         stagedActionSuccess = 1;
         return;
     }

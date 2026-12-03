@@ -88,5 +88,6 @@ static optionDesc myOptions[] = {
     {HDR_GAMUT_MAPPING, "hdr.gamut_mapping", ADM_param_uint32_t, "0", 0, 8},
     {HDR_TARGET_PEAK, "hdr.target_peak", ADM_param_float, "203.0", 50.0, 1000.0},
     {HDR_PEAK_DETECTION, "hdr.peak_detection", ADM_param_bool, "1", 0, 1},
+    {HDR_QUALITY, "hdr.quality", ADM_param_uint32_t, "1", 0, 2},
     {INDEXING_INDEXING_FLAGS, "indexing.indexing_flags", ADM_param_uint32_t, "0", 0, 4294967295},
 };

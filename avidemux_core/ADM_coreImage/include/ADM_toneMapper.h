@@ -76,12 +76,22 @@ enum ADM_HDR_GAMUT
     ADM_HDR_GAMUT_NB
 };
 
+/// Speed / quality trade-off of the tone mapper. Values are stored in prefs and project scripts.
+enum ADM_HDR_QUALITY
+{
+    ADM_HDR_QUALITY_FAST = 0,       ///< preview: one 17^3 Y'CbCr -> Y'CbCr LUT in integer arithmetic, peak detection from luma, 4:2:0 processing
+    ADM_HDR_QUALITY_BALANCED,       ///< 25^3 LUT, bilinear chroma, 4:2:0 processing
+    ADM_HDR_QUALITY_HIGH,           ///< 65^3 LUT, Lanczos chroma, 4:4:4 processing
+    ADM_HDR_QUALITY_NB
+};
+
 #define DEFAULT_TONEMAPPING_HDR         ADM_HDR_TONEMAP_DISABLED ///< tone mapping is opt-in; spline is mpv's default curve
 #define DEFAULT_GAMUT_MAPPING_HDR       ADM_HDR_GAMUT_PERCEPTUAL
 #define DEFAULT_TARGET_LUMINANCE_HDR    203.0   ///< nits, SDR reference white (ITU-R BT.2408), mpv default
 #define DEFAULT_PEAK_DETECTION_HDR      true
 #define DEFAULT_PEAK_PERCENTILE_HDR     100.0   ///< mpv default, its "high-quality" profile uses 99.995
 #define DEFAULT_FILM_STRENGTH_HDR       0.3
+#define DEFAULT_QUALITY_HDR             ADM_HDR_QUALITY_BALANCED
 
 /**
     \class ADMToneMapperConfig
@@ -96,10 +106,11 @@ class ADM_COREIMAGE6_EXPORT ADMToneMapperConfig
     static bool     peakDetection;
     static float    peakPercentile;
     static float    filmStrength;
+    static uint32_t quality;
   public:
             ADMToneMapperConfig(bool init=false); ///< init=true resets the per-project settings to the defaults from the preferences
-    void    getConfig(uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetect, float * percentile, float * film, float * targetLuminance=NULL);
-    void    setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile, float film);
+    void    getConfig(uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetect, float * percentile, float * film, uint32_t * qual, float * targetLuminance=NULL);
+    void    setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile, float film, uint32_t qual);
 };
 
 class ADMImage;

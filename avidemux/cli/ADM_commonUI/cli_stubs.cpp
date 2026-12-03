@@ -6,7 +6,7 @@ bool DIA_job_select(char **jobname, char **filename)
 }
 //
 int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *peakDetection, float *peakPercentile,
-                     float *filmStrength)
+                     float *filmStrength, uint32_t *quality)
 {
     return 0;
 }

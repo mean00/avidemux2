@@ -101,6 +101,7 @@ struct  {
 	uint32_t gamut_mapping;
 	float target_peak;
 	bool peak_detection;
+	uint32_t quality;
 }hdr;
 struct  {
 	uint32_t indexing_flags;

@@ -33,7 +33,7 @@ public:
     virtual void setMarkers(uint64_t markerA, uint64_t markerB) = 0;
     virtual void setMuxer(ADM_dynMuxer *muxer) = 0;
     virtual void setPostProcessing(uint32_t type, uint32_t strength, uint32_t swapUv) = 0;
-    virtual void setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength) = 0;
+    virtual void setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength, uint32_t quality) = 0;
     virtual void setVideoEncoder(ADM_videoEncoder6* videoEncoder) = 0;
     virtual void stretchAudio(int trackIndex, FILMCONV fps) = 0;
     virtual void stretchAudioCustom(int trackIndex, double tempo, double pitch) = 0;

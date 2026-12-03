@@ -173,9 +173,9 @@ void PythonScriptWriter::setPostProcessing(uint32_t type, uint32_t strength, uin
     *(this->_stream) << "adm.setPostProc(" << type << ", " << strength << ", " << swapUv << ")" << std::endl;
 }
 
-void PythonScriptWriter::setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength)
+void PythonScriptWriter::setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength, uint32_t quality)
 {
-    *(this->_stream) << "adm.setHDRConfig(" << toneMappingMethod << ", " << gamutMethod << ", " << (int)peakDetection << ", " << peakPercentile << ", " << filmStrength << ")" << std::endl;
+    *(this->_stream) << "adm.setHDRConfig(" << toneMappingMethod << ", " << gamutMethod << ", " << (int)peakDetection << ", " << peakPercentile << ", " << filmStrength << ", " << quality << ")" << std::endl;
 }
 
 void PythonScriptWriter::setVideoEncoder(ADM_videoEncoder6* videoEncoder)

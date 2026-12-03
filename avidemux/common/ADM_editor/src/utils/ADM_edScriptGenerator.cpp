@@ -80,11 +80,11 @@ void ADM_ScriptGenerator::generateScript(std::iostream& stream,const GeneratorTy
         
         // HDR config
         printf("Scripting HDR tone mapping config\n");
-        uint32_t toneMappingMethod,gamutMethod;
+        uint32_t toneMappingMethod,gamutMethod,quality;
         bool peakDetection;
         float peakPercentile, filmStrength;
-        if(this->_editor->getHDRConfig(&toneMappingMethod, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength))
-            this->_scriptWriter->setHDRConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength);
+        if(this->_editor->getHDRConfig(&toneMappingMethod, &gamutMethod, &peakDetection, &peakPercentile, &filmStrength, &quality))
+            this->_scriptWriter->setHDRConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
         else
             printf("No HDR tone mapping config available, skipping.\n");
 

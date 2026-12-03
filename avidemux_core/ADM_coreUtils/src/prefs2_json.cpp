@@ -104,6 +104,7 @@ json.addUint32("tone_mapping",key->hdr.tone_mapping);
 json.addUint32("gamut_mapping",key->hdr.gamut_mapping);
 json.addFloat("target_peak",key->hdr.target_peak);
 json.addBool("peak_detection",key->hdr.peak_detection);
+json.addUint32("quality",key->hdr.quality);
 json.endNode();
 json.addNode("indexing");
 json.addUint32("indexing_flags",key->indexing.indexing_flags);

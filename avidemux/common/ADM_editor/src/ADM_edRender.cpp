@@ -618,22 +618,22 @@ uint8_t ADM_Composer::getPostProc( uint32_t *type, uint32_t *strength, bool *swa
 /**
     \fn setHDRConfig
 */
-uint8_t ADM_Composer::setHDRConfig( uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength)
+uint8_t ADM_Composer::setHDRConfig( uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength, uint32_t quality)
 {
     if(!_segments.getNbRefVideos()) return 0;
     if(!_hdrConfig) return 0;
-    _hdrConfig->setConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength);
+    _hdrConfig->setConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
     return 1;
 }
 /**
     \fn getHDRConfig
 */
 
-uint8_t ADM_Composer::getHDRConfig( uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetection, float * peakPercentile, float * filmStrength)
+uint8_t ADM_Composer::getHDRConfig( uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetection, float * peakPercentile, float * filmStrength, uint32_t * quality)
 {
     if(!_segments.getNbRefVideos()) return 0;
     if(!_hdrConfig) return 0;
-    _hdrConfig->getConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength);
+    _hdrConfig->getConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
     return 1;
 }
 /**

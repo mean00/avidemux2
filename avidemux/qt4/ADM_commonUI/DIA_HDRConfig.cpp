@@ -11,7 +11,7 @@
 #include "ADM_toneMapper.h"
 
 int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *peakDetection, float *peakPercentile,
-                     float *filmStrength)
+                     float *filmStrength, uint32_t *quality)
 {
     diaMenuEntry toneMapEntries[] = {
         {ADM_HDR_TONEMAP_DISABLED, QT_TRANSLATE_NOOP("adm", "Disabled"), NULL},
@@ -39,6 +39,11 @@ int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *p
         {ADM_HDR_GAMUT_LINEAR, QT_TRANSLATE_NOOP("adm", "Linear desaturation"), NULL},
         {ADM_HDR_GAMUT_HIGHLIGHT, QT_TRANSLATE_NOOP("adm", "Highlight out of gamut pixels"), NULL}};
 
+    diaMenuEntry qualityEntries[] = {
+        {ADM_HDR_QUALITY_FAST, QT_TRANSLATE_NOOP("adm", "Fast preview"), NULL},
+        {ADM_HDR_QUALITY_BALANCED, QT_TRANSLATE_NOOP("adm", "Balanced"), NULL},
+        {ADM_HDR_QUALITY_HIGH, QT_TRANSLATE_NOOP("adm", "High (slow)"), NULL}};
+
     ELEM_TYPE_FLOAT dPercentile = *peakPercentile;
     ELEM_TYPE_FLOAT dFilm = *filmStrength;
 
@@ -46,6 +51,8 @@ int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *p
                             sizeof(toneMapEntries) / sizeof(diaMenuEntry), toneMapEntries);
     diaElemMenu menuGamutMap(gamutMethod, QT_TRANSLATE_NOOP("adm", "_Gamut mapping:"),
                              sizeof(gamutMapEntries) / sizeof(diaMenuEntry), gamutMapEntries);
+    diaElemMenu menuQuality(quality, QT_TRANSLATE_NOOP("adm", "_Quality:"),
+                            sizeof(qualityEntries) / sizeof(diaMenuEntry), qualityEntries);
     diaElemToggle togglePeak(peakDetection, QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection"),
                              QT_TRANSLATE_NOOP("adm", "Measure the brightness of each frame, used where the video has no dynamic metadata"));
     diaElemFloatResettable floatPercentile(&dPercentile, QT_TRANSLATE_NOOP("adm", "Peak _percentile:"), 90., 100.,
@@ -55,16 +62,19 @@ int DIA_getHDRParams(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *p
                                      DEFAULT_FILM_STRENGTH_HDR,
                                      QT_TRANSLATE_NOOP("adm", "0 preserves the chromaticity of highlights, higher values desaturate them towards white"));
 
-    // A menu holds at most MENU_MAX_lINK (32) links: 12 entries x 2 widgets.
-    // The film strength stays enabled, it has no effect while tone mapping is disabled.
+    // Everything but the tone mapping menu is disabled while tone mapping is disabled. A menu holds at most
+    // MENU_MAX_lINK (64) links: 12 entries x 4 widgets. The percentile follows the peak detection toggle
+    // (only one controller per element), a disabled toggle disables it too.
     for (int i = 1; i < sizeof(toneMapEntries) / sizeof(diaMenuEntry); i++)
     {
+        menuToneMap.link(toneMapEntries + i, 1, &menuQuality);
         menuToneMap.link(toneMapEntries + i, 1, &menuGamutMap);
         menuToneMap.link(toneMapEntries + i, 1, &togglePeak);
+        menuToneMap.link(toneMapEntries + i, 1, &floatFilm);
     }
-    togglePeak.link(1, &floatPercentile); // only one controller per element
+    togglePeak.link(1, &floatPercentile);
 
-    diaElem *elems[] = {&menuToneMap, &menuGamutMap, &togglePeak, &floatPercentile, &floatFilm};
+    diaElem *elems[] = {&menuToneMap, &menuQuality, &menuGamutMap, &togglePeak, &floatPercentile, &floatFilm};
 
     if (diaFactoryRun(QT_TRANSLATE_NOOP("adm", "HDR tone mapping"), sizeof(elems) / sizeof(diaElem *), elems))
     {

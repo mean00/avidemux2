@@ -143,6 +143,7 @@ uint8_t DIA_Preferences(void)
     uint32_t gamutMappingHDR = DEFAULT_GAMUT_MAPPING_HDR;
     float targetLumHDR = DEFAULT_TARGET_LUMINANCE_HDR;
     bool peakDetectionHDR = DEFAULT_PEAK_DETECTION_HDR;
+    uint32_t qualityHDR = DEFAULT_QUALITY_HDR;
 
 #ifdef USE_SDL
     std::string currentSdlDriver = getSdlDriverName();
@@ -239,6 +240,8 @@ uint8_t DIA_Preferences(void)
         targetLumHDR = DEFAULT_TARGET_LUMINANCE_HDR;
     if (!prefs->get(HDR_PEAK_DETECTION, &peakDetectionHDR))
         peakDetectionHDR = DEFAULT_PEAK_DETECTION_HDR;
+    if (!prefs->get(HDR_QUALITY, &qualityHDR) || qualityHDR >= ADM_HDR_QUALITY_NB)
+        qualityHDR = DEFAULT_QUALITY_HDR;
 
     // Alsa
 #ifdef ALSA_SUPPORT
@@ -733,6 +736,13 @@ uint8_t DIA_Preferences(void)
     diaElemMenu menuGamutMapHDR(&gamutMappingHDR, QT_TRANSLATE_NOOP("adm", "Default _gamut mapping:"),
                                 NB_ITEMS(gamutMapEntries), gamutMapEntries);
 
+    diaMenuEntry qualityEntries[] = {
+        {ADM_HDR_QUALITY_FAST, QT_TRANSLATE_NOOP("adm", "Fast preview"), NULL},
+        {ADM_HDR_QUALITY_BALANCED, QT_TRANSLATE_NOOP("adm", "Balanced"), NULL},
+        {ADM_HDR_QUALITY_HIGH, QT_TRANSLATE_NOOP("adm", "High (slow)"), NULL}};
+    diaElemMenu menuQualityHDR(&qualityHDR, QT_TRANSLATE_NOOP("adm", "Default _quality:"),
+                               NB_ITEMS(qualityEntries), qualityEntries);
+
     diaElemToggle togglePeakDetectionHDR(&peakDetectionHDR, QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection by default"));
 
     ELEM_TYPE_FLOAT dTargetLumHDR = targetLumHDR;
@@ -742,6 +752,7 @@ uint8_t DIA_Preferences(void)
 
     diaElemFrame frameHDR(QT_TRANSLATE_NOOP("adm", "HDR tone mapping"));
     frameHDR.swallow(&menuToneMapHDR);
+    frameHDR.swallow(&menuQualityHDR);
     frameHDR.swallow(&menuGamutMapHDR);
     frameHDR.swallow(&togglePeakDetectionHDR);
     frameHDR.swallow(&floatTargetLumHDR);
@@ -1054,6 +1065,7 @@ uint8_t DIA_Preferences(void)
         targetLumHDR = dTargetLumHDR;
         prefs->set(HDR_TARGET_PEAK, targetLumHDR);
         prefs->set(HDR_PEAK_DETECTION, peakDetectionHDR);
+        prefs->set(HDR_QUALITY, qualityHDR);
 
         // Initialise SDL again as driver may have changed
 #ifdef USE_SDL

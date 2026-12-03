@@ -29,7 +29,7 @@ public:
     void setMarkers(uint64_t markerA, uint64_t markerB);
     void setMuxer(ADM_dynMuxer *muxer);
     void setPostProcessing(uint32_t type, uint32_t strength, uint32_t swapUv);
-    void setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength);
+    void setHDRConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength, uint32_t quality);
     void setVideoEncoder(ADM_videoEncoder6* videoEncoder);
     void stretchAudio(int trackIndex, FILMCONV fps);
     void stretchAudioCustom(int trackIndex, double tempo, double pitch);

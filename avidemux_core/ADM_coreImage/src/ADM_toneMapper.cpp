@@ -18,6 +18,14 @@
     Everything that is a per-pixel function of the input R'G'B' is baked into
     a 3D LUT, rebuilt whenever the frame parameters change. Peak detection
     measures every pixel of the current frame before it is mapped.
+
+    Quality levels (speed trade-offs, ADM_HDR_QUALITY):
+    - High: the above with a 65^3 LUT, Lanczos chroma upsampling, peak
+      detection from R'G'B', 4:4:4 output chroma filtered down to 4:2:0
+    - Balanced: 25^3 LUT, bilinear chroma, output chroma taken at the 4:2:0 sites
+    - Fast preview: one 17^3 LUT from source Y'CbCr to target Y'CbCr in
+      integer arithmetic, peak detection from the source luma (a table per
+      source code), no chroma upsampling (4:2:0 blocks)
  ***************************************************************************/
 
 /***************************************************************************
@@ -97,6 +105,7 @@ uint32_t ADMToneMapperConfig::gamut = DEFAULT_GAMUT_MAPPING_HDR;
 bool     ADMToneMapperConfig::peakDetection = DEFAULT_PEAK_DETECTION_HDR;
 float    ADMToneMapperConfig::peakPercentile = DEFAULT_PEAK_PERCENTILE_HDR;
 float    ADMToneMapperConfig::filmStrength = DEFAULT_FILM_STRENGTH_HDR;
+uint32_t ADMToneMapperConfig::quality = DEFAULT_QUALITY_HDR;
 
 ADMToneMapperConfig::ADMToneMapperConfig(bool init)
 {
@@ -108,11 +117,13 @@ ADMToneMapperConfig::ADMToneMapperConfig(bool init)
         gamut = DEFAULT_GAMUT_MAPPING_HDR;
     if (!prefs->get(HDR_PEAK_DETECTION, &peakDetection))
         peakDetection = DEFAULT_PEAK_DETECTION_HDR;
+    if (!prefs->get(HDR_QUALITY, &quality) || quality >= ADM_HDR_QUALITY_NB)
+        quality = DEFAULT_QUALITY_HDR;
     peakPercentile = DEFAULT_PEAK_PERCENTILE_HDR;
     filmStrength = DEFAULT_FILM_STRENGTH_HDR;
 }
 
-void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetect, float * percentile, float * film, float * targetLuminance)
+void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetect, float * percentile, float * film, uint32_t * qual, float * targetLuminance)
 {
     if (toneMappingMethod)
         *toneMappingMethod = method;
@@ -124,6 +135,8 @@ void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gam
         *percentile = peakPercentile;
     if (film)
         *film = filmStrength;
+    if (qual)
+        *qual = quality;
     if (targetLuminance)
     {
         float lum;
@@ -133,7 +146,7 @@ void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gam
     }
 }
 
-void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile, float film)
+void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile, float film, uint32_t qual)
 {
     method = (toneMappingMethod < ADM_HDR_TONEMAP_NB) ? toneMappingMethod : (uint32_t)DEFAULT_TONEMAPPING_HDR;
     gamut = (gamutMethod < ADM_HDR_GAMUT_NB) ? gamutMethod : (uint32_t)DEFAULT_GAMUT_MAPPING_HDR;
@@ -141,6 +154,7 @@ void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMe
     // like libplacebo: values outside of ]0,100[ disable the histogram, i.e. use the frame maximum
     peakPercentile = (percentile > 0.0f && percentile <= 100.0f) ? percentile : 100.0f;
     filmStrength = (film >= 0.0f && film <= 2.0f) ? film : DEFAULT_FILM_STRENGTH_HDR;
+    quality = (qual < ADM_HDR_QUALITY_NB) ? qual : (uint32_t)DEFAULT_QUALITY_HDR;
 }
 
 //*****************************************************************************
@@ -1882,6 +1896,7 @@ inline void gamutLutSample(const float *lut, float idxI, float idxC, float idxH,
 //------------------------------------------------------------------------------
 enum { BN_SIZEB = 6, BN_SIZE = 1 << BN_SIZEB, BN_SIZE2 = BN_SIZE * BN_SIZE };
 float blueNoise[BN_SIZE2];
+uint16_t blueNoiseInt[BN_SIZE2]; // the same, * 4096 (a permutation of 0 .. 4095)
 
 void generateBlueNoise(float *data)
 {
@@ -1985,6 +2000,8 @@ void initStatics(void)
     if (!done)
     {
         generateBlueNoise(blueNoise);
+        for (int i = 0; i < BN_SIZE2; i++)
+            blueNoiseInt[i] = (uint16_t)lrintf(blueNoise[i] * 4096.0f);
         initFastLuts();
         initLogPqLut();
         done = true;
@@ -2478,10 +2495,17 @@ void hdrMetadataFromAdm(const ADM_HDR_Info &in, HdrMetadata &out)
 // Per pixel kernels. All parameters are copied into local structs by the
 // callers: with captured references, every byte store would force reloads.
 //------------------------------------------------------------------------------
+enum ChromaUpsampling
+{
+    CHROMA_LANCZOS = 0,         // Lanczos-3 (mpv's default cscale), 6 taps
+    CHROMA_BILINEAR             // 2 taps
+};
+
 struct SourceReader
 {
     bool native;                // 4:2:0 read directly, else YUV444P16 planes
     bool simd;                  // use the SIMD paths
+    int upsampling;             // chroma upsampling of native 4:2:0, ChromaUpsampling
     const uint8_t *src[3];
     int stride[3];
     const uint16_t *plane[3];
@@ -2494,9 +2518,12 @@ struct SourceReader
     float crR, cbG, crG, cbB;   // YCbCr -> R'G'B'
 };
 
-/// Lanczos-3 chroma upsampling (mpv's default cscale) of 4:2:0, 2x per axis: two fixed phases per axis
-void setupChromaUpsampling(SourceReader &r, uint32_t w, uint32_t h, int chromaLoc)
+/// Chroma upsampling of 4:2:0, 2x per axis: two fixed phases per axis. Lanczos-3 (mpv's default cscale)
+/// or bilinear (the first two of the six weights, the others are zero). Nearest needs no weights.
+void setupChromaUpsampling(SourceReader &r, uint32_t w, uint32_t h, int chromaLoc, int upsampling)
 {
+    r.upsampling = upsampling;
+    const bool bilinear = (upsampling == CHROMA_BILINEAR);
     r.w = w;
     r.cwN = (int)(w + 1) / 2;
     r.chN = (int)(h + 1) / 2;
@@ -2514,6 +2541,15 @@ void setupChromaUpsampling(SourceReader &r, uint32_t w, uint32_t h, int chromaLo
             float fl = floorf(q);
             float frac = q - fl;
             float *wt = axis ? r.vW[par] : r.hW[par];
+            if (bilinear)
+            {
+                for (int t = 0; t < 6; t++)
+                    wt[t] = 0.0f;
+                wt[0] = 1.0f - frac;
+                wt[1] = frac;
+                (axis ? r.vBase : r.hBase)[par] = (int)fl;
+                continue;
+            }
             float sum = 0;
             for (int t = 0; t < 6; t++)
             {
@@ -2536,6 +2572,34 @@ void setupChromaUpsampling(SourceReader &r, uint32_t w, uint32_t h, int chromaLo
     }
 }
 
+/// Reads the luma of source row y as normalized floats (Y' in [0,1]), native 4:2:0 only
+void readLumaRow(const SourceReader &c, uint32_t y, float *Y)
+{
+    const uint32_t w = c.w;
+    const float yScale = c.yScale, yOffset = c.yOffset;
+    const uint16_t *py = (const uint16_t *)(c.src[0] + (size_t)y * c.stride[0]);
+    uint32_t x0 = 0;
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+    if (c.simd)
+    {
+        const __m128 vs = _mm_set1_ps(yScale), vo = _mm_set1_ps(yOffset);
+        const __m128i zero = _mm_setzero_si128();
+        for (; x0 + 8 <= w; x0 += 8)
+        {
+            __m128i v = _mm_loadu_si128((const __m128i *)(py + x0));
+            __m128 lo = _mm_cvtepi32_ps(_mm_unpacklo_epi16(v, zero));
+            __m128 hi = _mm_cvtepi32_ps(_mm_unpackhi_epi16(v, zero));
+            _mm_storeu_ps(Y + x0, _mm_add_ps(_mm_mul_ps(lo, vs), vo));
+            _mm_storeu_ps(Y + x0 + 4, _mm_add_ps(_mm_mul_ps(hi, vs), vo));
+        }
+    }
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
+    for (uint32_t x = x0; x < w; x++)
+        Y[x] = py[x] * yScale + yOffset;
+}
+
 /// Reads source row y as normalized floats (Y' in [0,1], C in [-0.5,0.5]). tmp: 2 * (cwN + 8) floats.
 void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float *V, float *tmp)
 {
@@ -2543,27 +2607,7 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
     const float yScale = c.yScale, yOffset = c.yOffset, cScale = c.cScale, cOffset = c.cOffset;
     if (c.native)
     {
-        const uint16_t *py = (const uint16_t *)(c.src[0] + (size_t)y * c.stride[0]);
-        uint32_t x0 = 0;
-#ifdef ADM_CPU_HAS_SIMD
-#ifdef ADM_CPU_X86
-        if (c.simd)
-        {
-            const __m128 vs = _mm_set1_ps(yScale), vo = _mm_set1_ps(yOffset);
-            const __m128i zero = _mm_setzero_si128();
-            for (; x0 + 8 <= w; x0 += 8)
-            {
-                __m128i v = _mm_loadu_si128((const __m128i *)(py + x0));
-                __m128 lo = _mm_cvtepi32_ps(_mm_unpacklo_epi16(v, zero));
-                __m128 hi = _mm_cvtepi32_ps(_mm_unpackhi_epi16(v, zero));
-                _mm_storeu_ps(Y + x0, _mm_add_ps(_mm_mul_ps(lo, vs), vo));
-                _mm_storeu_ps(Y + x0 + 4, _mm_add_ps(_mm_mul_ps(hi, vs), vo));
-            }
-        }
-#endif // ADM_CPU_X86
-#endif // ADM_CPU_HAS_SIMD
-        for (uint32_t x = x0; x < w; x++)
-            Y[x] = py[x] * yScale + yOffset;
+        readLumaRow(c, y, Y);
         const int cwN = c.cwN, chN = c.chN;
         const int par = y & 1;
         const int j0 = (int)(y >> 1) + c.vBase[par];
@@ -2608,6 +2652,59 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
         {
             tu[-k] = tu[0]; tu[cwN - 1 + k] = tu[cwN - 1];
             tv[-k] = tv[0]; tv[cwN - 1 + k] = tv[cwN - 1];
+        }
+        if (c.upsampling == CHROMA_BILINEAR)
+        {
+            const float h00 = c.hW[0][0] * cScale, h01 = c.hW[0][1] * cScale;
+            const float h10 = c.hW[1][0] * cScale, h11 = c.hW[1][1] * cScale;
+            const int b0 = c.hBase[0], b1 = c.hBase[1];
+            uint32_t xs = 0;
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+            if (c.simd)
+            {
+                // 4 even and 4 odd outputs at a time, interleaved into 8 consecutive pixels
+                const __m128 e0 = _mm_set1_ps(h00), e1 = _mm_set1_ps(h01);
+                const __m128 o0 = _mm_set1_ps(h10), o1 = _mm_set1_ps(h11);
+                const __m128 off = _mm_set1_ps(cOffset);
+                for (; xs + 8 <= w; xs += 8)
+                {
+                    const int k = xs >> 1;
+                    for (int ch = 0; ch < 2; ch++)
+                    {
+                        const float *t = ch ? tv : tu;
+                        const float *a = t + k + b0, *b = t + k + b1;
+                        __m128 ev = _mm_add_ps(_mm_mul_ps(e0, _mm_loadu_ps(a)), _mm_mul_ps(e1, _mm_loadu_ps(a + 1)));
+                        __m128 od = _mm_add_ps(_mm_mul_ps(o0, _mm_loadu_ps(b)), _mm_mul_ps(o1, _mm_loadu_ps(b + 1)));
+                        ev = _mm_add_ps(ev, off);
+                        od = _mm_add_ps(od, off);
+                        float *dstRow = ch ? V : U;
+                        _mm_storeu_ps(dstRow + xs, _mm_unpacklo_ps(ev, od));
+                        _mm_storeu_ps(dstRow + xs + 4, _mm_unpackhi_ps(ev, od));
+                    }
+                }
+            }
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
+            for (uint32_t x = xs; x + 1 < w; x += 2)
+            {
+                const int k = x >> 1;
+                const float *a = tu + k + b0, *b = tv + k + b0;
+                U[x] = h00 * a[0] + h01 * a[1] + cOffset;
+                V[x] = h00 * b[0] + h01 * b[1] + cOffset;
+                a = tu + k + b1; b = tv + k + b1;
+                U[x + 1] = h10 * a[0] + h11 * a[1] + cOffset;
+                V[x + 1] = h10 * b[0] + h11 * b[1] + cOffset;
+            }
+            if (w & 1)
+            {
+                const uint32_t x = w - 1;
+                const int k = x >> 1;
+                const float *a = tu + k + b0, *b = tv + k + b0;
+                U[x] = h00 * a[0] + h01 * a[1] + cOffset;
+                V[x] = h00 * b[0] + h01 * b[1] + cOffset;
+            }
+            return;
         }
         const float h00 = c.hW[0][0] * cScale, h01 = c.hW[0][1] * cScale, h02 = c.hW[0][2] * cScale,
                     h03 = c.hW[0][3] * cScale, h04 = c.hW[0][4] * cScale, h05 = c.hW[0][5] * cScale;
@@ -2790,11 +2887,29 @@ inline void lut3dLookup(const Lut3D &l, const float *e, float *o)
     }
 #endif // ADM_CPU_X86
 #endif // ADM_CPU_HAS_SIMD
-    float rgb[3];
+    float v[3];
     for (int k = 0; k < 3; k++)
-        rgb[k] = w0 * c000[k] + w1 * c1[k] + w2 * c2[k] + w3 * c111[k];
-    encodedToYCbCr(rgb, o);
+        v[k] = w0 * c000[k] + w1 * c1[k] + w2 * c2[k] + w3 * c111[k];
+    encodedToYCbCr(v, o);
 }
+
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+/// Weighted sum of the 4 tetrahedron corners of lane k (weights broadcast from the registers)
+template <int k>
+inline __m128 lut3dCorners(const Lut3D &l, const int32_t *ofs, const int32_t *cs, int cor111,
+                           __m128 w0, __m128 w1, __m128 w2, __m128 w3)
+{
+    const float *c000 = l.lut + ofs[k];
+    const int *co = l.cornerOff[cs[k]];
+    __m128 v = _mm_mul_ps(_mm_loadu_ps(c000), _mm_shuffle_ps(w0, w0, _MM_SHUFFLE(k, k, k, k)));
+    v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + co[0]), _mm_shuffle_ps(w1, w1, _MM_SHUFFLE(k, k, k, k))));
+    v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + co[1]), _mm_shuffle_ps(w2, w2, _MM_SHUFFLE(k, k, k, k))));
+    v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + cor111), _mm_shuffle_ps(w3, w3, _MM_SHUFFLE(k, k, k, k))));
+    return v;
+}
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
 
 //------------------------------------------------------------------------------
 // Row kernels of the apply pass. The SIMD versions keep the exact operation
@@ -2821,13 +2936,10 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
         const int cor111 = l.sR + l.sG + l.sB;
         alignas(16) int32_t ofs[4];
         alignas(16) int32_t cs[4];
-        alignas(16) float w0a[4];
-        alignas(16) float w1a[4];
-        alignas(16) float w2a[4];
-        alignas(16) float w3a[4];
         for (; x + 4 <= w; x += 4)
         {
             const __m128 vy = _mm_loadu_ps(Y + x), vu = _mm_loadu_ps(U + x), vv = _mm_loadu_ps(V + x);
+            // LUT coordinates in [0,1]
             const __m128 er = _mm_min_ps(_mm_max_ps(_mm_add_ps(vy, _mm_mul_ps(crR, vv)), zero), one);
             const __m128 eg = _mm_min_ps(_mm_max_ps(_mm_add_ps(_mm_add_ps(vy, _mm_mul_ps(cbG, vu)), _mm_mul_ps(crG, vv)), zero), one);
             const __m128 eb = _mm_min_ps(_mm_max_ps(_mm_add_ps(vy, _mm_mul_ps(cbB, vu)), zero), one);
@@ -2847,20 +2959,14 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
             const __m128 of = _mm_add_ps(_mm_add_ps(_mm_mul_ps(ir, sR), _mm_mul_ps(ig, sG)), _mm_mul_ps(ib, sB));
             _mm_store_si128((__m128i *)ofs, _mm_cvttps_epi32(of));
             _mm_store_si128((__m128i *)cs, c);
-            _mm_store_ps(w0a, _mm_sub_ps(one, mx));
-            _mm_store_ps(w1a, _mm_sub_ps(mx, md));
-            _mm_store_ps(w2a, _mm_sub_ps(md, mn));
-            _mm_store_ps(w3a, mn);
+            const __m128 w0 = _mm_sub_ps(one, mx), w1 = _mm_sub_ps(mx, md), w2 = _mm_sub_ps(md, mn), w3 = mn;
             __m128 res[4];
+            res[0] = lut3dCorners<0>(l, ofs, cs, cor111, w0, w1, w2, w3);
+            res[1] = lut3dCorners<1>(l, ofs, cs, cor111, w0, w1, w2, w3);
+            res[2] = lut3dCorners<2>(l, ofs, cs, cor111, w0, w1, w2, w3);
+            res[3] = lut3dCorners<3>(l, ofs, cs, cor111, w0, w1, w2, w3);
             for (int k = 0; k < 4; k++)
-            {
-                const float *c000 = l.lut + ofs[k];
-                __m128 v = _mm_mul_ps(_mm_loadu_ps(c000), _mm_set1_ps(w0a[k]));
-                v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + l.cornerOff[cs[k]][0]), _mm_set1_ps(w1a[k])));
-                v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + l.cornerOff[cs[k]][1]), _mm_set1_ps(w2a[k])));
-                v = _mm_add_ps(v, _mm_mul_ps(_mm_loadu_ps(c000 + cor111), _mm_set1_ps(w3a[k])));
-                res[k] = _mm_min_ps(_mm_max_ps(v, zero), one);
-            }
+                res[k] = _mm_min_ps(_mm_max_ps(res[k], zero), one);
             _MM_TRANSPOSE4_PS(res[0], res[1], res[2], res[3]); // -> R, G, B, padding
             const __m128 oy = _mm_add_ps(_mm_add_ps(_mm_mul_ps(kr, res[0]), _mm_mul_ps(kg, res[1])), _mm_mul_ps(kb, res[2]));
             _mm_storeu_ps(oY + x, oy);
@@ -2881,23 +2987,264 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
     }
 }
 
-/// Luma: dither (blue noise row of 64) and quantize to limited range 8 bit
-void quantizeLumaRow(const float *oY, const float *noise, uint8_t *out, uint32_t w, bool simd)
+//------------------------------------------------------------------------------
+// Fast preview: the Y'CbCr LUT in integer arithmetic, 8 pixels per step in 16
+// bit lanes. A source code maps to its LUT position by a multiply (high half)
+// and an add: cell << wb | fraction, wb = the fraction bits that fit 15 bits.
+// The LUT holds the output codes * 64 as int16, the tetrahedral weights sum to
+// 1 << wb: a blend has wb + 6 fractional bits, dithering and quantization are
+// an add and a shift.
+//------------------------------------------------------------------------------
+enum { ILUT_VBITS = 6, ILUT_MAX_N = 90 }; // node value fraction bits; node offsets (N * N * 4) must fit int16
+
+struct ILutCtx
+{
+    const int16_t *lut;
+    int      N, wb, fbits;  // fraction bits of a position and of a blend (wb + ILUT_VBITS)
+    int      codeShift;     // codes are shifted up to 16 bits before the multiply
+    uint16_t maxCode;       // codes above the nominal range are clamped
+    uint16_t mulY, mulC;    // position = ((code << codeShift) * mul >> 16) + add, clamped to [0, maxPos]
+    int16_t  addY, addC;
+    int16_t  maxPos, Nm2;
+    int      sR, sG;        // node strides in LUT elements (sB = 4)
+    int      cornerOff[8][2], cor111;
+};
+
+/// Sets up the integer lookup for the LUT l (Y'CbCr, N <= ILUT_MAX_N) and the source normalization
+void ilutSetup(ILutCtx &c, const Lut3D &l, const int16_t *lut, int bits, float yScale, float yOffset, float cScale,
+               float cOffset)
+{
+    c.lut = lut;
+    c.N = l.N;
+    int k = 0;
+    while ((1 << k) < l.N - 1)
+        k++;
+    c.wb = 14 - k; // (N - 1) << wb <= 2^14
+    c.fbits = c.wb + ILUT_VBITS;
+    c.codeShift = 16 - bits;
+    c.maxCode = (uint16_t)((1 << bits) - 1);
+    c.maxPos = (int16_t)((l.N - 1) << c.wb);
+    c.Nm2 = (int16_t)(l.N - 2);
+    // position per normalized unit, the codes are scaled by 2^codeShift
+    const double unit = (double)((l.N - 1) << c.wb);
+    c.mulY = (uint16_t)std::min(65535L, lrint(yScale * unit * 65536.0 / (1 << c.codeShift)));
+    c.mulC = (uint16_t)std::min(65535L, lrint(cScale * unit * 65536.0 / (1 << c.codeShift)));
+    c.addY = (int16_t)lrint(yOffset * unit);
+    c.addC = (int16_t)lrint((cOffset + 0.5f) * unit);
+    c.sR = l.sR;
+    c.sG = l.sG;
+    memcpy(c.cornerOff, l.cornerOff, sizeof(c.cornerOff));
+    c.cor111 = l.sR + l.sG + l.sB;
+}
+
+/// C version of a position: identical to the SIMD one
+inline int ilutPos(const ILutCtx &c, uint32_t code, uint32_t mul, int add)
+{
+    code = code > c.maxCode ? c.maxCode : code;
+    int p = (int)((((code << c.codeShift) & 0xFFFF) * mul) >> 16) + add;
+    p = p < -32768 ? -32768 : (p > 32767 ? 32767 : p); // saturating add
+    return p < 0 ? 0 : (p > c.maxPos ? c.maxPos : p);
+}
+
+/// C version of one pixel: Y', Cb, Cr with fbits fractional bits
+inline void ilutPixelC(const ILutCtx &c, uint32_t cy, uint32_t cu, uint32_t cv, int32_t *out)
+{
+    const int pr = ilutPos(c, cy, c.mulY, c.addY), pg = ilutPos(c, cu, c.mulC, c.addC), pb = ilutPos(c, cv, c.mulC, c.addC);
+    int ir = pr >> c.wb, ig = pg >> c.wb, ib = pb >> c.wb;
+    ir = ir > c.Nm2 ? c.Nm2 : ir;
+    ig = ig > c.Nm2 ? c.Nm2 : ig;
+    ib = ib > c.Nm2 ? c.Nm2 : ib;
+    const int fr = pr - (ir << c.wb), fg = pg - (ig << c.wb), fb = pb - (ib << c.wb);
+    const int cs = (fr >= fg) | ((fg >= fb) << 1) | ((fr >= fb) << 2);
+    const int mx = std::max(fr, std::max(fg, fb)), mn = std::min(fr, std::min(fg, fb));
+    const int md = fr + fg + fb - mx - mn;
+    const int w0 = (1 << c.wb) - mx, w1 = mx - md, w2 = md - mn, w3 = mn;
+    const int16_t *c0 = c.lut + ir * c.sR + ig * c.sG + ib * 4;
+    const int16_t *c1 = c0 + c.cornerOff[cs][0], *c2 = c0 + c.cornerOff[cs][1], *c3 = c0 + c.cor111;
+    for (int k = 0; k < 3; k++)
+        out[k] = (w0 * c0[k] + w1 * c1[k]) + (w2 * c2[k] + w3 * c3[k]);
+}
+
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+/// Blend of lane k (0..3) of the weight pairs: Y', Cb, Cr, 0 as int32
+template <int k>
+inline __m128i ilutCorners(const ILutCtx &c, const int32_t *off, const int16_t *cs, int i, __m128i w01, __m128i w23)
+{
+    const int16_t *c0 = c.lut + off[i];
+    const int *co = c.cornerOff[cs[i]];
+    const __m128i a = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)c0), _mm_loadl_epi64((const __m128i *)(c0 + co[0])));
+    const __m128i b = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)(c0 + co[1])), _mm_loadl_epi64((const __m128i *)(c0 + c.cor111)));
+    return _mm_add_epi32(_mm_madd_epi16(a, _mm_shuffle_epi32(w01, _MM_SHUFFLE(k, k, k, k))),
+                         _mm_madd_epi16(b, _mm_shuffle_epi32(w23, _MM_SHUFFLE(k, k, k, k))));
+}
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
+
+/// One source row of codes -> output luma (8 bit dithered, or 16 bit when out16) and the chroma blends of
+/// every pixel (cb, cr). pu, pv: chroma codes, pixel x reads index x >> cshift (cshift 0 or 1).
+void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const uint16_t *pv, int cshift, uint32_t w,
+               const uint16_t *noise, uint8_t *out8, uint16_t *out16, int32_t *cb, int32_t *cr, bool simd)
+{
+    uint32_t x = 0;
+    const int fb = c.fbits;
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+    if (simd)
+    {
+        const __m128i sgn = _mm_set1_epi16((short)0x8000), maxCode = _mm_set1_epi16((short)(c.maxCode ^ 0x8000));
+        const __m128i shCode = _mm_cvtsi32_si128(c.codeShift), shWb = _mm_cvtsi32_si128(c.wb);
+        const __m128i shF = _mm_cvtsi32_si128(fb), shF16 = _mm_cvtsi32_si128(fb - 8);
+        const __m128i mulY = _mm_set1_epi16((short)c.mulY), mulC = _mm_set1_epi16((short)c.mulC);
+        const __m128i addY = _mm_set1_epi16(c.addY), addC = _mm_set1_epi16(c.addC);
+        const __m128i zero = _mm_setzero_si128(), maxPos = _mm_set1_epi16(c.maxPos), nm2 = _mm_set1_epi16(c.Nm2);
+        const __m128i one = _mm_set1_epi16(1), wsum = _mm_set1_epi16((short)(1 << c.wb));
+        const __m128i strRG = _mm_set1_epi32((c.sR & 0xFFFF) | (c.sG << 16));
+        const __m128i lo = _mm_set1_epi8(16), hi = _mm_set1_epi8((char)235);
+        const __m128i round16 = _mm_set1_epi32(1 << (fb - 9)), bias = _mm_set1_epi32(32768), sgn16 = _mm_set1_epi16((short)0x8000);
+        alignas(16) int32_t off[8];
+        alignas(16) int16_t cs[8];
+        auto pos = [&](__m128i code, __m128i mul, __m128i add) {
+            // clamp the code (unsigned, via the sign flip), scale to 16 bits, multiply, offset, clamp
+            code = _mm_xor_si128(_mm_min_epi16(_mm_xor_si128(code, sgn), maxCode), sgn);
+            __m128i p = _mm_adds_epi16(_mm_mulhi_epu16(_mm_sll_epi16(code, shCode), mul), add);
+            return _mm_min_epi16(_mm_max_epi16(p, zero), maxPos);
+        };
+        for (; x + 8 <= w; x += 8)
+        {
+            const __m128i vy = _mm_loadu_si128((const __m128i *)(py + x));
+            __m128i vu, vv;
+            if (cshift)
+            {
+                const __m128i u4 = _mm_loadl_epi64((const __m128i *)(pu + (x >> 1)));
+                const __m128i v4 = _mm_loadl_epi64((const __m128i *)(pv + (x >> 1)));
+                vu = _mm_unpacklo_epi16(u4, u4);
+                vv = _mm_unpacklo_epi16(v4, v4);
+            } else
+            {
+                vu = _mm_loadu_si128((const __m128i *)(pu + x));
+                vv = _mm_loadu_si128((const __m128i *)(pv + x));
+            }
+            const __m128i pr = pos(vy, mulY, addY), pg = pos(vu, mulC, addC), pb = pos(vv, mulC, addC);
+            const __m128i ir = _mm_min_epi16(_mm_sra_epi16(pr, shWb), nm2);
+            const __m128i ig = _mm_min_epi16(_mm_sra_epi16(pg, shWb), nm2);
+            const __m128i ib = _mm_min_epi16(_mm_sra_epi16(pb, shWb), nm2);
+            const __m128i fr = _mm_sub_epi16(pr, _mm_sll_epi16(ir, shWb));
+            const __m128i fg = _mm_sub_epi16(pg, _mm_sll_epi16(ig, shWb));
+            const __m128i fbv = _mm_sub_epi16(pb, _mm_sll_epi16(ib, shWb));
+            const __m128i mx = _mm_max_epi16(fr, _mm_max_epi16(fg, fbv));
+            const __m128i mn = _mm_min_epi16(fr, _mm_min_epi16(fg, fbv));
+            const __m128i md = _mm_sub_epi16(_mm_sub_epi16(_mm_add_epi16(_mm_add_epi16(fr, fg), fbv), mx), mn);
+            const __m128i w0 = _mm_sub_epi16(wsum, mx), w1 = _mm_sub_epi16(mx, md), w2 = _mm_sub_epi16(md, mn);
+            // order case: bit0 fr >= fg, bit1 fg >= fb, bit2 fr >= fb
+            __m128i k = _mm_andnot_si128(_mm_cmpgt_epi16(fg, fr), one);
+            k = _mm_or_si128(k, _mm_slli_epi16(_mm_andnot_si128(_mm_cmpgt_epi16(fbv, fg), one), 1));
+            k = _mm_or_si128(k, _mm_slli_epi16(_mm_andnot_si128(_mm_cmpgt_epi16(fbv, fr), one), 2));
+            _mm_store_si128((__m128i *)cs, k);
+            // node offsets: ir * sR + ig * sG + ib * 4
+            const __m128i rgLo = _mm_unpacklo_epi16(ir, ig), rgHi = _mm_unpackhi_epi16(ir, ig);
+            _mm_store_si128((__m128i *)off, _mm_add_epi32(_mm_madd_epi16(rgLo, strRG), _mm_slli_epi32(_mm_unpacklo_epi16(ib, zero), 2)));
+            _mm_store_si128((__m128i *)(off + 4), _mm_add_epi32(_mm_madd_epi16(rgHi, strRG), _mm_slli_epi32(_mm_unpackhi_epi16(ib, zero), 2)));
+            const __m128i w01lo = _mm_unpacklo_epi16(w0, w1), w01hi = _mm_unpackhi_epi16(w0, w1);
+            const __m128i w23lo = _mm_unpacklo_epi16(w2, mn), w23hi = _mm_unpackhi_epi16(w2, mn);
+            __m128i r0 = ilutCorners<0>(c, off, cs, 0, w01lo, w23lo), r1 = ilutCorners<1>(c, off, cs, 1, w01lo, w23lo);
+            __m128i r2 = ilutCorners<2>(c, off, cs, 2, w01lo, w23lo), r3 = ilutCorners<3>(c, off, cs, 3, w01lo, w23lo);
+            __m128i r4 = ilutCorners<0>(c, off, cs, 4, w01hi, w23hi), r5 = ilutCorners<1>(c, off, cs, 5, w01hi, w23hi);
+            __m128i r6 = ilutCorners<2>(c, off, cs, 6, w01hi, w23hi), r7 = ilutCorners<3>(c, off, cs, 7, w01hi, w23hi);
+            // transpose: Y', Cb, Cr of 4 pixels each
+            __m128 t0 = _mm_castsi128_ps(r0), t1 = _mm_castsi128_ps(r1), t2 = _mm_castsi128_ps(r2), t3 = _mm_castsi128_ps(r3);
+            _MM_TRANSPOSE4_PS(t0, t1, t2, t3);
+            __m128 u0 = _mm_castsi128_ps(r4), u1 = _mm_castsi128_ps(r5), u2 = _mm_castsi128_ps(r6), u3 = _mm_castsi128_ps(r7);
+            _MM_TRANSPOSE4_PS(u0, u1, u2, u3);
+            const __m128i yA = _mm_castps_si128(t0), yB = _mm_castps_si128(u0);
+            _mm_storeu_si128((__m128i *)(cb + x), _mm_castps_si128(t1));
+            _mm_storeu_si128((__m128i *)(cb + x + 4), _mm_castps_si128(u1));
+            _mm_storeu_si128((__m128i *)(cr + x), _mm_castps_si128(t2));
+            _mm_storeu_si128((__m128i *)(cr + x + 4), _mm_castps_si128(u2));
+            if (out16)
+            {
+                // (Y + round) >> (fbits - 8), saturated to 0..65535 (packs on the value - 32768)
+                const __m128i a = _mm_sub_epi32(_mm_sra_epi32(_mm_add_epi32(yA, round16), shF16), bias);
+                const __m128i b = _mm_sub_epi32(_mm_sra_epi32(_mm_add_epi32(yB, round16), shF16), bias);
+                _mm_storeu_si128((__m128i *)(out16 + x), _mm_xor_si128(_mm_packs_epi32(a, b), sgn16));
+            } else
+            {
+                const __m128i nz = _mm_loadu_si128((const __m128i *)(noise + (x & (BN_SIZE - 1)))); // 8 | 64: no wrap
+                const __m128i shN = _mm_cvtsi32_si128(fb - 12);
+                const __m128i a = _mm_sra_epi32(_mm_add_epi32(yA, _mm_sll_epi32(_mm_unpacklo_epi16(nz, zero), shN)), shF);
+                const __m128i b = _mm_sra_epi32(_mm_add_epi32(yB, _mm_sll_epi32(_mm_unpackhi_epi16(nz, zero), shN)), shF);
+                __m128i v8 = _mm_packus_epi16(_mm_packs_epi32(a, b), zero);
+                v8 = _mm_min_epu8(_mm_max_epu8(v8, lo), hi);
+                _mm_storel_epi64((__m128i *)(out8 + x), v8);
+            }
+        }
+    }
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
+    (void)simd;
+    for (; x < w; x++)
+    {
+        int32_t o[3];
+        ilutPixelC(c, py[x], pu[x >> cshift], pv[x >> cshift], o);
+        cb[x] = o[1];
+        cr[x] = o[2];
+        if (out16)
+        {
+            int32_t v = (o[0] + (1 << (fb - 9))) >> (fb - 8);
+            out16[x] = (uint16_t)(v > 65535 ? 65535 : (v < 0 ? 0 : v));
+        } else
+        {
+            int32_t v = (o[0] + ((int32_t)noise[x & (BN_SIZE - 1)] << (fb - 12))) >> fb;
+            out8[x] = (uint8_t)(v < 16 ? 16 : (v > 235 ? 235 : v));
+        }
+    }
+}
+
+/// Dithered 8 bit (or 16 bit) output chroma of one chroma row: the sum of the two rows' blends at the left
+/// column of each site
+void chromaOutInt(const ILutCtx &c, const int32_t *cb0, const int32_t *cr0, const int32_t *cb1, const int32_t *cr1,
+                  uint32_t cw, const uint16_t *noiseU, const uint16_t *noiseV, uint8_t *outU, uint8_t *outV,
+                  uint16_t *out16U, uint16_t *out16V)
+{
+    const int fb = c.fbits + 1; // two rows
+    for (uint32_t cx = 0; cx < cw; cx++)
+    {
+        const int32_t su = cb0[2 * cx] + cb1[2 * cx], sv = cr0[2 * cx] + cr1[2 * cx];
+        if (out16U)
+        {
+            const int32_t u = (su + (1 << (fb - 9))) >> (fb - 8);
+            const int32_t v = (sv + (1 << (fb - 9))) >> (fb - 8);
+            out16U[cx] = (uint16_t)(u > 65535 ? 65535 : (u < 0 ? 0 : u));
+            out16V[cx] = (uint16_t)(v > 65535 ? 65535 : (v < 0 ? 0 : v));
+        } else
+        {
+            const int32_t u = (su + ((int32_t)noiseU[(cx + 16) & (BN_SIZE - 1)] << (fb - 12))) >> fb;
+            const int32_t v = (sv + ((int32_t)noiseV[(cx + 48) & (BN_SIZE - 1)] << (fb - 12))) >> fb;
+            outU[cx] = (uint8_t)(u < 16 ? 16 : (u > 240 ? 240 : u));
+            outV[cx] = (uint8_t)(v < 16 ? 16 : (v > 240 ? 240 : v));
+        }
+    }
+}
+
+/// Dither (blue noise row of 64, starting at noiseOff, a multiple of 16) and quantize to limited range 8 bit:
+/// luma scale 219, offset 16, max 235; chroma scale 224, offset 128, max 240
+void quantizeRow(const float *in, const float *noise, uint32_t noiseOff, uint8_t *out, uint32_t n,
+                 float scale, float offset, int maxCode, bool simd)
 {
     uint32_t x = 0;
 #ifdef ADM_CPU_HAS_SIMD
 #ifdef ADM_CPU_X86
     if (simd)
     {
-        const __m128 k219 = _mm_set1_ps(219.0f), k16 = _mm_set1_ps(16.0f);
-        const __m128i lo = _mm_set1_epi8(16), hi = _mm_set1_epi8((char)235);
-        for (; x + 16 <= w; x += 16)
+        const __m128 ks = _mm_set1_ps(scale), ko = _mm_set1_ps(offset);
+        const __m128i lo = _mm_set1_epi8(16), hi = _mm_set1_epi8((char)maxCode);
+        for (; x + 16 <= n; x += 16)
         {
-            const float *n = noise + (x & (BN_SIZE - 1)); // 16 | 64: no wrap inside
-            __m128i i0 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(k219, _mm_loadu_ps(oY + x)), k16), _mm_loadu_ps(n)));
-            __m128i i1 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(k219, _mm_loadu_ps(oY + x + 4)), k16), _mm_loadu_ps(n + 4)));
-            __m128i i2 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(k219, _mm_loadu_ps(oY + x + 8)), k16), _mm_loadu_ps(n + 8)));
-            __m128i i3 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(k219, _mm_loadu_ps(oY + x + 12)), k16), _mm_loadu_ps(n + 12)));
+            const float *nz = noise + ((x + noiseOff) & (BN_SIZE - 1)); // 16 | 64: no wrap inside
+            __m128i i0 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x)), ko), _mm_loadu_ps(nz)));
+            __m128i i1 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 4)), ko), _mm_loadu_ps(nz + 4)));
+            __m128i i2 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 8)), ko), _mm_loadu_ps(nz + 8)));
+            __m128i i3 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 12)), ko), _mm_loadu_ps(nz + 12)));
             __m128i b = _mm_packus_epi16(_mm_packs_epi32(i0, i1), _mm_packs_epi32(i2, i3));
             b = _mm_min_epu8(_mm_max_epu8(b, lo), hi);
             _mm_storeu_si128((__m128i *)(out + x), b);
@@ -2905,10 +3252,10 @@ void quantizeLumaRow(const float *oY, const float *noise, uint8_t *out, uint32_t
     }
 #endif // ADM_CPU_X86
 #endif // ADM_CPU_HAS_SIMD
-    for (; x < w; x++)
+    for (; x < n; x++)
     {
-        int v = (int)(219.0f * oY[x] + 16.0f + noise[x & (BN_SIZE - 1)]); // > 0, truncation == floor
-        out[x] = (uint8_t)(v < 16 ? 16 : (v > 235 ? 235 : v));
+        int v = (int)(scale * in[x] + offset + noise[(x + noiseOff) & (BN_SIZE - 1)]); // > 0, truncation == floor
+        out[x] = (uint8_t)(v < 16 ? 16 : (v > maxCode ? maxCode : v));
     }
 }
 
@@ -2988,6 +3335,161 @@ void chromaRow420(const float *cb0, const float *cr0, const float *cb1, const fl
 //*****************************************************************************
 // ADMToneMapper
 //*****************************************************************************
+//------------------------------------------------------------------------------
+// Peak detection from the source luma (Fast preview). The (non constant
+// luminance) Y' stands in for the luminance and for maxRGB, saturated
+// highlights are underestimated.
+//------------------------------------------------------------------------------
+
+/// Y' in [0,1] -> luma (PQ) and maxRGB (linear light, 10000 nits = 1)
+inline void peakFromLuma(const FrameParams &fp, bool isPQ, float yv, float &luma, float &mrgb)
+{
+    if (isPQ)
+    {
+        luma = yv;
+        mrgb = fast_pq_eotf(yv);
+    } else
+    {
+        const float ys = hlg_oetf_inv((1 - fp.hlg_lift) * yv + fp.hlg_lift) * (1.0f / 12.0f);
+        const float lin = ys > 0.0f ? fp.hlg_max * powf(ys, fp.hlg_gamma) * (SDR_WHITE / 10000.0f) : 0.0f;
+        mrgb = clampf(lin, 0.0f, 1.0f);
+        luma = fast_pq_eotf_inv_log(mrgb);
+    }
+}
+
+/// The quantized values one pixel adds to its work group: luma (PQ), maxRGB (linear),
+/// and (hist) the histogram bin of the maxRGB PQ value (mpqDirect if >= 0, else from mrgb)
+inline void peakQuantize(float luma, float mrgb, float mpqDirect, bool hist, uint32_t &y_pq, uint32_t &m_lin, int &bin)
+{
+    const float cutoff = 1.0f * 1e-2f;
+    m_lin = (uint32_t)(LIN_MAX * mrgb);
+    if (luma < cutoff)
+        luma *= smoothstepf(0.0f, cutoff, luma);
+    y_pq = (uint32_t)(PQ_MAX * luma);
+    bin = 0;
+    if (hist)
+    {
+        float mpq = mpqDirect >= 0.0f ? mpqDirect : fast_pq_eotf_inv_log(mrgb);
+        bin = ((int)(PQ_MAX * mpq) >> (PQ_BITS - HIST_BITS)) - HIST_BIAS;
+        if (bin < 0) bin = 0;
+        if (bin > HIST_BINS - 1) bin = HIST_BINS - 1;
+        if (y_pq == 0) bin = 0;
+    }
+}
+
+/// Fast preview: the luma peak values of the source codes, at most 4096 entries (12 bits). Sources of
+/// up to 12 bits are indexed by the code: one entry per code, exact. Deeper ones by the code shifted
+/// down to 12 bits, each entry computed for the code at the centre of its step.
+/// Both values rise with the code (checked when built): the largest values of a work group are those of
+/// its largest code, and its black pixels (luma 0) are the codes up to blackCode.
+enum { LUMA_TAB_BITS = 12, LUMA_TAB_SIZE = 1 << LUMA_TAB_BITS };
+struct PeakLumaTable
+{
+    bool     valid;
+    int      bits;
+    bool     isPQ;
+    float    yScale, yOffset, hlg_lift, hlg_max, hlg_gamma;
+    int      shift;     // code >> shift = index
+    uint32_t maxIndex;  // codes above the nominal range: clamped, as their normalized value is
+    bool     monotonic; // y_pq and m_lin never decrease with the code
+    int32_t  blackCode; // monotonic: the largest code with y_pq == 0, -1 if none
+    uint64_t e[LUMA_TAB_SIZE]; // y_pq | m_lin << 32: a work group row (16 pixels) sums both at once
+    uint8_t  bin[LUMA_TAB_SIZE];
+};
+
+void peakLumaTableUpdate(PeakLumaTable &t, const FrameParams &fp, bool isPQ, int bits, float yScale, float yOffset)
+{
+    if (t.valid && t.bits == bits && t.isPQ == isPQ && t.yScale == yScale && t.yOffset == yOffset
+        && (isPQ || (t.hlg_lift == fp.hlg_lift && t.hlg_max == fp.hlg_max && t.hlg_gamma == fp.hlg_gamma)))
+        return;
+    static_assert(PQ_BITS <= 16 && LIN_BITS <= 16 && HIST_BINS <= 256, "peak values must fit the table");
+    const int shift = bits > LUMA_TAB_BITS ? bits - LUMA_TAB_BITS : 0;
+    const uint32_t n = 1u << (bits - shift);
+    for (uint32_t i = 0; i < n; i++)
+    {
+        // the source code this entry stands for, normalized exactly like the per pixel paths do it
+        const uint32_t code = shift ? ((i << shift) | (1u << (shift - 1))) : i;
+        const float yv = clampf(code * yScale + yOffset, 0.0f, 1.0f);
+        float luma, mrgb;
+        peakFromLuma(fp, isPQ, yv, luma, mrgb);
+        uint32_t y_pq, m_lin;
+        int bin;
+        peakQuantize(luma, mrgb, luma, true, y_pq, m_lin, bin);
+        t.e[i] = (uint64_t)y_pq | ((uint64_t)m_lin << 32);
+        t.bin[i] = (uint8_t)bin;
+    }
+    t.shift = shift;
+    t.maxIndex = n - 1;
+    t.monotonic = true;
+    t.blackCode = -1;
+    for (uint32_t i = 0; i < n; i++)
+    {
+        if (i && ((uint32_t)t.e[i] < (uint32_t)t.e[i - 1] || (t.e[i] >> 32) < (t.e[i - 1] >> 32)))
+            t.monotonic = false;
+        if ((uint32_t)t.e[i] == 0)
+            t.blackCode = (int32_t)(((i + 1) << shift) - 1); // the last code of this entry
+    }
+    if (t.blackCode == (int32_t)(((t.maxIndex + 1) << shift) - 1))
+        t.blackCode = 0xFFFF; // the clamped codes above the range are black too
+    t.valid = true;
+    t.bits = bits;
+    t.isPQ = isPQ;
+    t.yScale = yScale;
+    t.yOffset = yOffset;
+    t.hlg_lift = fp.hlg_lift;
+    t.hlg_max = fp.hlg_max;
+    t.hlg_gamma = fp.hlg_gamma;
+}
+
+/// Largest code and count of codes above blackCode among the n codes p[0], p[step], ... (step 1 or 2).
+/// avail: samples readable from p.
+inline void lumaCodeMaxAbove(const uint16_t *p, uint32_t n, uint32_t step, uint32_t avail, int32_t blackCode,
+                             bool simd, uint32_t &maxCode, uint32_t &above)
+{
+#ifdef ADM_CPU_HAS_SIMD
+#ifdef ADM_CPU_X86
+    if (simd && n == 16 && step <= 2 && 16 * step <= avail)
+    {
+        // unsigned 16 bit compares as signed ones after flipping the sign bit; with step 2 the odd lanes
+        // become the minimum and are not counted
+        const __m128i sgn = _mm_set1_epi16((short)0x8000);
+        const __m128i keep = step == 2 ? _mm_set1_epi32(0xFFFF) : _mm_set1_epi32(-1);
+        const __m128i thr = _mm_set1_epi16((short)((blackCode < 0 ? 0 : blackCode) ^ 0x8000));
+        __m128i mx = _mm_set1_epi16((short)0x8000), cnt = _mm_setzero_si128();
+        for (uint32_t k = 0; k < 2 * step; k++)
+        {
+            const __m128i v = _mm_xor_si128(_mm_and_si128(_mm_loadu_si128((const __m128i *)(p + 8 * k)), keep), sgn);
+            mx = _mm_max_epi16(mx, v);
+            cnt = _mm_sub_epi16(cnt, _mm_and_si128(_mm_cmpgt_epi16(v, thr), keep)); // +1 (low half) per code above
+        }
+        mx = _mm_max_epi16(mx, _mm_shuffle_epi32(mx, _MM_SHUFFLE(1, 0, 3, 2)));
+        mx = _mm_max_epi16(mx, _mm_shuffle_epi32(mx, _MM_SHUFFLE(2, 3, 0, 1)));
+        mx = _mm_max_epi16(mx, _mm_shufflelo_epi16(mx, _MM_SHUFFLE(2, 3, 0, 1)));
+        maxCode = ((uint32_t)_mm_cvtsi128_si32(mx) & 0xFFFF) ^ 0x8000;
+        if (blackCode < 0)
+        {
+            above = n;
+            return;
+        }
+        cnt = _mm_sad_epu8(_mm_and_si128(cnt, _mm_set1_epi16(0xFF)), _mm_setzero_si128()); // lanes <= 4
+        above = (uint32_t)_mm_cvtsi128_si32(cnt) + (uint32_t)_mm_cvtsi128_si32(_mm_srli_si128(cnt, 8));
+        return;
+    }
+#endif // ADM_CPU_X86
+#endif // ADM_CPU_HAS_SIMD
+    (void)avail;
+    (void)simd;
+    uint32_t m = 0, a = 0;
+    for (uint32_t k = 0; k < n; k++)
+    {
+        const uint32_t c = p[k * step];
+        m = c > m ? c : m;
+        a += (int32_t)c > blackCode;
+    }
+    maxCode = m;
+    above = a;
+}
+
 struct ADMToneMapperPrivate
 {
     int             swsFlag;
@@ -2997,27 +3499,43 @@ struct ADMToneMapperPrivate
 
     SwsContext      *ctxIn;     // source -> YUV444P16
     AVFrame         *frameIn, *frameOut; // wrappers (no own buffers) for the threaded sws_scale_frame
-    SwsContext      *ctxOut;    // YUV444P16 -> YV12, only when resizing
+    SwsContext      *ctxOut;    // YUV444P16 / YUV420P16 -> YV12, only when resizing
+    int             ctxOutFmt;  // source format of ctxOut
     uint16_t        *plane[3];  // YUV444P16 working planes
     int             planeStride; // in samples
+    uint16_t        *outChroma[2]; // 4:2:0 processing and resizing: 16 bit output chroma planes
+    int             outChromaStride; // in samples
 
     float           *rowBuffers; // per thread working rows (source rows, output chroma rows)
 
-    // 3D LUT: encoded source R'G'B' -> encoded target R'G'B' (unclamped)
+    // 3D LUT: encoded source R'G'B' -> encoded target R'G'B' (unclamped),
+    // or (fast preview) normalized source Y'CbCr -> target Y'CbCr (clamped)
     int             lutSize;
+    bool            lutYcc;
+    float           lutMatrix[4]; // YCbCr -> R'G'B' coefficients baked into a Y'CbCr LUT
     float           *lut3d;
+    int16_t         *lut3dInt;  // Fast preview: the Y'CbCr LUT as output codes * 64
+    int32_t         *intRows;   // Fast preview: per thread, the chroma blends of two rows
     bool            lutValid;
     FrameParams     lutParams;
 
     GamutLut        *gamutLut;
     PeakState       peak;
+    PeakLumaTable   *peakLumaTab; // Fast preview
 
     bool            warnedMatrix;
 };
 
-#ifndef LUT3D_SIZE
-#define LUT3D_SIZE 65   // nodes per axis
-#endif
+/// 3D LUT nodes per axis of the quality levels
+static int lut3dSizeFor(uint32_t quality)
+{
+    switch (quality)
+    {
+        case ADM_HDR_QUALITY_FAST:     return 17; // at most ILUT_MAX_N (integer apply)
+        case ADM_HDR_QUALITY_BALANCED: return 25;
+        default:                       return 65;
+    }
+}
 
 /**
     \fn  ADMToneMapper
@@ -3043,15 +3561,23 @@ ADMToneMapper::ADMToneMapper(int sws_flag,
     p->frameIn = av_frame_alloc();
     p->frameOut = av_frame_alloc();
     p->ctxOut = NULL;
+    p->ctxOutFmt = AV_PIX_FMT_NONE;
     p->planeStride = ADM_IMAGE_ALIGN(sw);
     for (int i = 0; i < 3; i++)
         p->plane[i] = NULL;
+    p->outChroma[0] = p->outChroma[1] = NULL;
+    p->outChromaStride = ADM_IMAGE_ALIGN((sw + 1) / 2);
     p->rowBuffers = NULL;
-    p->lutSize = LUT3D_SIZE;
+    p->lutSize = 0;
+    p->lutYcc = false;
+    memset(p->lutMatrix, 0, sizeof(p->lutMatrix));
     p->lut3d = NULL;
+    p->lut3dInt = NULL;
+    p->intRows = NULL;
     p->lutValid = false;
     memset(&p->lutParams, 0, sizeof(p->lutParams));
     p->gamutLut = NULL;
+    p->peakLumaTab = NULL;
     p->peak.reset();
     memset(&p->peak.params, 0, sizeof(p->peak.params));
     p->warnedMatrix = false;
@@ -3072,8 +3598,13 @@ ADMToneMapper::~ADMToneMapper()
         sws_freeContext(p->ctxOut);
     for (int i = 0; i < 3; i++)
         delete [] p->plane[i];
+    delete [] p->outChroma[0];
+    delete [] p->outChroma[1];
     delete [] p->rowBuffers;
     delete [] p->lut3d;
+    delete [] p->lut3dInt;
+    delete [] p->intRows;
+    delete p->peakLumaTab;
     gamutLutRelease(p->gamutLut);
     delete p;
     priv = NULL;
@@ -3087,10 +3618,20 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
 {
     ADMToneMapperPrivate *p = priv;
 
-    uint32_t method, gamutMode;
+    uint32_t method, gamutMode, quality;
     bool peakDetect;
     float percentile, film, targetLuminance;
-    config->getConfig(&method, &gamutMode, &peakDetect, &percentile, &film, &targetLuminance);
+    config->getConfig(&method, &gamutMode, &peakDetect, &percentile, &film, &quality, &targetLuminance);
+    if (quality >= ADM_HDR_QUALITY_NB)
+        quality = DEFAULT_QUALITY_HDR;
+    // Quality levels. High: Lanczos chroma, 65^3 R'G'B' LUT, peak detection from R'G'B', 4:4:4 output chroma
+    // filtered down to 4:2:0. Balanced: bilinear chroma, 25^3 LUT, output chroma taken at the 4:2:0 sites
+    // without filtering. Fast preview: peak detection from the source luma (table per code), a 17^3 Y'CbCr ->
+    // Y'CbCr LUT applied in integer arithmetic without chroma upsampling (each 2x2 block uses its chroma sample).
+    const bool q420 = (quality != ADM_HDR_QUALITY_HIGH);
+    const int upsampling = (quality == ADM_HDR_QUALITY_HIGH) ? CHROMA_LANCZOS : CHROMA_BILINEAR;
+    const bool lumaPeakTable = (quality == ADM_HDR_QUALITY_FAST); // luma peak values from a table
+    const bool yccLut = (quality == ADM_HDR_QUALITY_FAST);       // integer apply
 
     if (method == ADM_HDR_TONEMAP_DISABLED || method >= ADM_HDR_TONEMAP_NB)
         return false;
@@ -3116,9 +3657,9 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
 
     //--------------------------------------------------------------------------
     // Source access. 4:2:0 10/12 bit (software decoding) is read directly, with
-    // Lanczos chroma upsampling (mpv's default cscale) at the tagged chroma
-    // location (default: left). Other formats are converted to YUV444P16 by
-    // swscale first.
+    // Lanczos (mpv's default cscale) or bilinear chroma upsampling at
+    // the tagged chroma location (default: left). Other formats are converted to
+    // YUV444P16 by swscale first.
     //--------------------------------------------------------------------------
     int chromaLoc = sourceImage->_chromaLoc;
     if (chromaLoc == ADM_CHROMA_LOC_UNSPECIFIED)
@@ -3134,6 +3675,11 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     {
         for (int i = 0; i < 3; i++)
             p->plane[i] = new uint16_t[(size_t)p->planeStride * h];
+    }
+    if (q420 && resize && !p->outChroma[0])
+    {
+        for (int i = 0; i < 2; i++)
+            p->outChroma[i] = new uint16_t[(size_t)p->outChromaStride * ((h + 1) / 2)];
     }
     const size_t rowFloats = 12 * ((size_t)w + 16);
     if (!p->rowBuffers)
@@ -3197,8 +3743,9 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
 
     // Normalization of the samples: Y' in [0,1], C in [-0.5,0.5]
     float yScale, yOffset, cScale, cOffset;
+    const int srcBits = native ? (p->fromPixFrmt == ADM_PIXFRMT_YUV420_12BITS ? 12 : 10) : 16; // of the samples read
     {
-        const int bits = native ? (p->fromPixFrmt == ADM_PIXFRMT_YUV420_12BITS ? 12 : 10) : 16;
+        const int bits = srcBits;
         const float maxCode = (float)((1 << bits) - 1);
         const float k = (float)(1 << (bits - 8));
         if (fullRange)
@@ -3216,7 +3763,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     memset(&reader, 0, sizeof(reader));
     reader.native = native;
     reader.simd = toneMapperUseSimd();
-    setupChromaUpsampling(reader, w, h, chromaLoc);
+    setupChromaUpsampling(reader, w, h, chromaLoc, upsampling);
     for (int i = 0; i < 3; i++)
     {
         reader.src[i] = srcData[i];
@@ -3306,7 +3853,18 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
             p->peak.params = peakParams;
         }
         const bool useHistogram = percentile > 0 && percentile < 100;
-        const float cutoff = 1.0f * 1e-2f;
+        // Fast preview: the luma values from a table indexed by the source code
+        const PeakLumaTable *lumaTab = NULL;
+        if (lumaPeakTable)
+        {
+            if (!p->peakLumaTab)
+            {
+                p->peakLumaTab = new PeakLumaTable;
+                p->peakLumaTab->valid = false;
+            }
+            peakLumaTableUpdate(*p->peakLumaTab, fp, trc == TRC_PQ, srcBits, yScale, yOffset);
+            lumaTab = p->peakLumaTab;
+        }
         float lumaSpace[3];
         luma_coeffs(src_space, lumaSpace);
         // mpv measures after scaling to the display: UHD sources are measured on a 2x2 decimated grid
@@ -3320,6 +3878,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
             const SourceReader rd = reader;
             const FrameParams fpl = fp;
             const bool isPQ = (trc == TRC_PQ), mast = use_mast_space, hist = useHistogram;
+            const PeakLumaTable *tab = lumaTab;
             const float lum0 = lumaSpace[0], lum1 = lumaSpace[1], lum2 = lumaSpace[2];
             const uint32_t decl = dec, mwl = mw;
             PeakMeasurement &acc = partial[t];
@@ -3343,13 +3902,68 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 const uint32_t my0 = by * WG_SIZE, my1 = std::min(my0 + WG_SIZE, mh);
                 for (uint32_t my = my0; my < my1; my++)
                 {
-                    readSourceRow(rd, my * decl, rowY, rowU, rowV, tmp);
+                    const uint32_t sy = my * decl;
+                    if (tab)
+                    {
+                        const uint16_t *py = rd.native ? (const uint16_t *)(rd.src[0] + (size_t)sy * rd.stride[0])
+                                                       : rd.plane[0] + (size_t)sy * rd.planeStride;
+                        const uint64_t *te = tab->e;
+                        const uint8_t *tb = tab->bin;
+                        const int tshift = tab->shift;
+                        const uint32_t tmax = tab->maxIndex;
+                        for (int bx = 0; bx < blocksX; bx++)
+                        {
+                            const uint32_t mx0 = bx * WG_SIZE, mx1 = std::min(mx0 + WG_SIZE, mwl), n = mx1 - mx0;
+                            const uint16_t *pb = py + (size_t)mx0 * decl;
+                            uint32_t *hb = hist ? wgHist + bx * HIST_BINS : NULL;
+                            uint64_t acc = 0; // n <= 16: neither half overflows
+                            for (uint32_t k = 0; k < n; k++)
+                            {
+                                uint32_t i = (uint32_t)pb[k * decl] >> tshift;
+                                i = i > tmax ? tmax : i;
+                                acc += te[i];
+                                if (hist)
+                                    hb[tb[i]]++;
+                            }
+                            uint32_t mxPq = 0, mxLin = 0, black = 0;
+                            if (tab->monotonic)
+                            {
+                                uint32_t maxCode, above;
+                                lumaCodeMaxAbove(pb, n, decl, w - mx0 * decl, tab->blackCode, rd.simd, maxCode, above);
+                                uint32_t i = maxCode >> tshift;
+                                i = i > tmax ? tmax : i;
+                                mxPq = (uint32_t)te[i];
+                                mxLin = (uint32_t)(te[i] >> 32);
+                                black = n - above;
+                            } else
+                            {
+                                for (uint32_t k = 0; k < n; k++)
+                                {
+                                    uint32_t i = (uint32_t)pb[k * decl] >> tshift;
+                                    i = i > tmax ? tmax : i;
+                                    const uint32_t y_pq = (uint32_t)te[i], m_lin = (uint32_t)(te[i] >> 32);
+                                    if (y_pq > mxPq) mxPq = y_pq;
+                                    if (m_lin > mxLin) mxLin = m_lin;
+                                    black += (y_pq == 0);
+                                }
+                            }
+                            wgSum[bx] += (uint32_t)acc;
+                            wgLin[bx] += acc >> 32;
+                            if (mxPq > wgMax[bx]) wgMax[bx] = mxPq;
+                            if (mxLin > wgRgb[bx]) wgRgb[bx] = mxLin;
+                            wgBlack[bx] += black;
+                            wgCount[bx] += n;
+                        }
+                        continue;
+                    }
+                    readSourceRow(rd, sy, rowY, rowU, rowV, tmp);
                     for (uint32_t mx = 0; mx < mwl; mx++)
                     {
                         const int bx = mx / WG_SIZE;
+                        float luma, mrgb; // luma: PQ, mrgb: linear light, 10000 nits = 1
+                        float mpqDirect = -1.0f;
                         float e[3], lin[3]; // lin: linear light, 10000 nits = 1
                         sourceToRGB(rd, rowY[mx * decl], rowU[mx * decl], rowV[mx * decl], e);
-                        float mpqDirect = -1.0f;
                         if (isPQ)
                         {
                             for (int k = 0; k < 3; k++)
@@ -3365,22 +3979,14 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         }
                         if (mast)
                             fpl.space_mat.apply(lin, lin);
-                        float luma = lum0 * lin[0] + lum1 * lin[1] + lum2 * lin[2];
-                        float mrgb = clampf(max3f(lin[0], lin[1], lin[2]), 0.0f, 1.0f);
-                        uint32_t m_lin = (uint32_t)(LIN_MAX * mrgb);
+                        luma = lum0 * lin[0] + lum1 * lin[1] + lum2 * lin[2];
+                        mrgb = clampf(max3f(lin[0], lin[1], lin[2]), 0.0f, 1.0f);
                         luma = fast_pq_eotf_inv_log(clampf(luma, 0.0f, 1.0f));
-                        if (luma < cutoff)
-                            luma *= smoothstepf(0.0f, cutoff, luma);
-                        uint32_t y_pq = (uint32_t)(PQ_MAX * luma);
+                        uint32_t y_pq, m_lin;
+                        int bin;
+                        peakQuantize(luma, mrgb, mpqDirect, hist, y_pq, m_lin, bin);
                         if (hist)
-                        {
-                            float mpq = mpqDirect >= 0.0f ? mpqDirect : fast_pq_eotf_inv_log(mrgb);
-                            int bin = ((int)(PQ_MAX * mpq) >> (PQ_BITS - HIST_BITS)) - HIST_BIAS;
-                            if (bin < 0) bin = 0;
-                            if (bin > HIST_BINS - 1) bin = HIST_BINS - 1;
-                            if (y_pq == 0) bin = 0;
                             wgHist[bx * HIST_BINS + bin]++;
-                        }
                         wgSum[bx] += y_pq;
                         if (y_pq > wgMax[bx]) wgMax[bx] = y_pq;
                         wgLin[bx] += m_lin;
@@ -3600,9 +4206,21 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     //--------------------------------------------------------------------------
     // (Re)build the 3D LUT if anything changed
     //--------------------------------------------------------------------------
-    const int N = p->lutSize;
+    const int N = lut3dSizeFor(quality);
+    if (N != p->lutSize)
+    {
+        delete [] p->lut3d;
+        p->lut3d = NULL;
+        delete [] p->lut3dInt;
+        p->lut3dInt = NULL;
+        p->lutSize = N;
+        p->lutValid = false;
+    }
     if (!p->lut3d)
         p->lut3d = new float[(size_t)N * N * N * LUT3D_NODE];
+    const float yccMatrix[4] = { crR, cbG, crG, cbB };
+    if (yccLut != p->lutYcc || (yccLut && memcmp(yccMatrix, p->lutMatrix, sizeof(yccMatrix))))
+        p->lutValid = false;
     if (!p->lutValid || !frameParamsClose(fp, p->lutParams))
     {
         const float *glut = need_gamut_map ? p->gamutLut->data : NULL;
@@ -3616,25 +4234,181 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                     {
                         float e[3] = { (float)r / (N - 1), (float)g / (N - 1), (float)b / (N - 1) };
                         float *node = lut + (((size_t)r * N + g) * N + b) * LUT3D_NODE;
-                        evalPixel(fp, glut, e, node);
+                        if (yccLut)
+                        {
+                            // nodes over normalized Y'CbCr (Cb, Cr shifted by +0.5): the source matrix,
+                            // the R'G'B' clamps and the output matrix are baked in
+                            float rgb[3], o[3];
+                            sourceToRGB(reader, e[0], e[1] - 0.5f, e[2] - 0.5f, rgb);
+                            evalPixel(fp, glut, rgb, o);
+                            encodedToYCbCr(o, node);
+                        } else
+                        {
+                            evalPixel(fp, glut, e, node);
+                        }
                         node[3] = 0.0f;
                     }
                 }
             }
         });
         p->lutParams = fp;
+        p->lutYcc = yccLut;
+        memcpy(p->lutMatrix, yccMatrix, sizeof(yccMatrix));
+        if (yccLut)
+        {
+            // integer copy: output codes * 64 (Y' 16..235, C 16..240, the LUT holds clamped values)
+            if (!p->lut3dInt)
+                p->lut3dInt = new int16_t[(size_t)N * N * N * LUT3D_NODE];
+            const size_t nodes = (size_t)N * N * N;
+            for (size_t i = 0; i < nodes; i++)
+            {
+                const float *f = p->lut3d + i * LUT3D_NODE;
+                int16_t *o = p->lut3dInt + i * LUT3D_NODE;
+                o[0] = (int16_t)lrintf((219.0f * f[0] + 16.0f) * (1 << ILUT_VBITS));
+                o[1] = (int16_t)lrintf((224.0f * f[1] + 128.0f) * (1 << ILUT_VBITS));
+                o[2] = (int16_t)lrintf((224.0f * f[2] + 128.0f) * (1 << ILUT_VBITS));
+                o[3] = 0;
+            }
+        }
         p->lutValid = true;
         TM_PROF("3D LUT")
     }
 
-    //--------------------------------------------------------------------------
-    // Apply: YCbCr -> R'G'B' -> 3D LUT (tetrahedral) -> clamp -> Y'CbCr, then 4:2:0 + dither
-    //--------------------------------------------------------------------------
     Lut3D lut3d;
     lut3dSetup(lut3d, p->lut3d, N, reader.simd);
-
-    if (!resize)
+    ILutCtx ilut;
+    if (yccLut) // Fast preview: integer apply
     {
+        ADM_assert(N <= ILUT_MAX_N);
+        ilutSetup(ilut, lut3d, p->lut3dInt, srcBits, yScale, yOffset, cScale, cOffset);
+        if (!p->intRows)
+            p->intRows = new int32_t[(size_t)p->threads * 4 * (w + 16)];
+    }
+
+    if (q420)
+    {
+        //--------------------------------------------------------------------------
+        // Apply, 4:2:0 output: YCbCr -> R'G'B' -> 3D LUT (tetrahedral) -> clamp ->
+        // Y'CbCr, or (Fast preview) in one step with the integer Y'CbCr LUT. The
+        // chroma is taken at the 4:2:0 sites (left column, mean of the two rows).
+        //--------------------------------------------------------------------------
+        const uint32_t cw = (w + 1) / 2, ch = (h + 1) / 2;
+        uint8_t *dY = NULL, *dU = NULL, *dV = NULL;
+        int pY = 0, pU = 0, pV = 0;
+        if (!resize)
+        {
+            dY = destImage->GetWritePtr(PLANAR_Y);
+            dU = destImage->GetWritePtr(PLANAR_U);
+            dV = destImage->GetWritePtr(PLANAR_V);
+            pY = destImage->GetPitch(PLANAR_Y);
+            pU = destImage->GetPitch(PLANAR_U);
+            pV = destImage->GetPitch(PLANAR_V);
+        }
+        runThreads(p->threads, [&](int t) {
+            const SourceReader rd = reader;
+            const Lut3D lt = lut3d;
+            const bool toPlanes = resize;
+            const size_t S = w + 16;
+            float *base = p->rowBuffers + (size_t)t * rowFloats;
+            float *rowY[2] = { base, base + 3 * S }, *rowU[2] = { base + S, base + 4 * S }, *rowV[2] = { base + 2 * S, base + 5 * S };
+            float *tmp = base + 6 * S;                  // 2 rows
+            float *sU = base + 8 * S, *sV = sU + cw + 4; // 2 * (cw + 4) <= 1 row
+            const bool intPath = yccLut;
+            int32_t *iRows = intPath ? p->intRows + (size_t)t * 4 * S : NULL;
+            for (uint32_t cy = t; cy < ch; cy += p->threads)
+            {
+                if (intPath)
+                {
+                    // Fast preview, integer: source codes -> LUT positions -> tetrahedral blend -> dither
+                    int32_t *cbRow[2] = { iRows, iRows + 2 * S }, *crRow[2] = { iRows + S, iRows + 3 * S };
+                    const uint32_t nr = (2 * cy + 1 < h) ? 2 : 1;
+                    for (uint32_t r = 0; r < nr; r++)
+                    {
+                        const uint32_t y = 2 * cy + r;
+                        const uint16_t *py, *pu, *pv;
+                        int cshift;
+                        if (rd.native)
+                        {
+                            const uint32_t cr = cy >= (uint32_t)rd.chN ? rd.chN - 1 : cy;
+                            py = (const uint16_t *)(rd.src[0] + (size_t)y * rd.stride[0]);
+                            pu = (const uint16_t *)(rd.src[1] + (size_t)cr * rd.stride[1]);
+                            pv = (const uint16_t *)(rd.src[2] + (size_t)cr * rd.stride[2]);
+                            cshift = 1;
+                        } else
+                        {
+                            py = rd.plane[0] + (size_t)y * rd.planeStride;
+                            pu = rd.plane[1] + (size_t)y * rd.planeStride;
+                            pv = rd.plane[2] + (size_t)y * rd.planeStride;
+                            cshift = 0;
+                        }
+                        // when resizing, the 16 bit luma replaces the source row in place (read before written)
+                        mapRowInt(ilut, py, pu, pv, cshift, w, blueNoiseInt + (y & (BN_SIZE - 1)) * BN_SIZE,
+                                  toPlanes ? NULL : dY + (size_t)y * pY,
+                                  toPlanes ? p->plane[0] + (size_t)y * p->planeStride : NULL, cbRow[r], crRow[r], lt.simd);
+                    }
+                    if (nr == 1)
+                    {
+                        cbRow[1] = cbRow[0];
+                        crRow[1] = crRow[0];
+                    }
+                    chromaOutInt(ilut, cbRow[0], crRow[0], cbRow[1], crRow[1], cw, blueNoiseInt + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
+                                 blueNoiseInt + ((cy + 17) & (BN_SIZE - 1)) * BN_SIZE,
+                                 toPlanes ? NULL : dU + (size_t)cy * pU, toPlanes ? NULL : dV + (size_t)cy * pV,
+                                 toPlanes ? p->outChroma[0] + (size_t)cy * p->outChromaStride : NULL,
+                                 toPlanes ? p->outChroma[1] + (size_t)cy * p->outChromaStride : NULL);
+                    continue;
+                }
+                for (int r = 0; r < 2; r++)
+                {
+                    const uint32_t y = 2 * cy + r;
+                    if (y >= h) // odd height: repeat the last row for chroma
+                    {
+                        memcpy(rowU[1], rowU[0], w * sizeof(float));
+                        memcpy(rowV[1], rowV[0], w * sizeof(float));
+                        break;
+                    }
+                    readSourceRow(rd, y, rowY[r], rowU[r], rowV[r], tmp);
+                    mapRow(rd, lt, rowY[r], rowU[r], rowV[r], rowY[r], rowU[r], rowV[r], w); // in place
+                    if (toPlanes)
+                    {
+                        uint16_t *py = p->plane[0] + (size_t)y * p->planeStride;
+                        for (uint32_t x = 0; x < w; x++)
+                            py[x] = (uint16_t)(clampf((219.0f * rowY[r][x] + 16.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
+                    } else
+                    {
+                        quantizeRow(rowY[r], blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, 0, dY + (size_t)y * pY, w,
+                                    219.0f, 16.0f, 235, lt.simd);
+                    }
+                }
+                for (uint32_t cx = 0; cx < cw; cx++)
+                {
+                    sU[cx] = 0.5f * (rowU[0][2 * cx] + rowU[1][2 * cx]);
+                    sV[cx] = 0.5f * (rowV[0][2 * cx] + rowV[1][2 * cx]);
+                }
+                if (toPlanes)
+                {
+                    uint16_t *pu = p->outChroma[0] + (size_t)cy * p->outChromaStride;
+                    uint16_t *pv = p->outChroma[1] + (size_t)cy * p->outChromaStride;
+                    for (uint32_t cx = 0; cx < cw; cx++)
+                    {
+                        pu[cx] = (uint16_t)(clampf((224.0f * sU[cx] + 128.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
+                        pv[cx] = (uint16_t)(clampf((224.0f * sV[cx] + 128.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
+                    }
+                } else
+                {
+                    quantizeRow(sU, blueNoise + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE, 16, dU + (size_t)cy * pU, cw,
+                                224.0f, 128.0f, 240, lt.simd);
+                    quantizeRow(sV, blueNoise + ((cy + 17) & (BN_SIZE - 1)) * BN_SIZE, 48, dV + (size_t)cy * pV, cw,
+                                224.0f, 128.0f, 240, lt.simd);
+                }
+            }
+        });
+    } else if (!resize)
+    {
+        //--------------------------------------------------------------------------
+        // Apply, 4:4:4 processing: YCbCr -> R'G'B' -> 3D LUT (tetrahedral) -> clamp
+        // -> Y'CbCr, then 4:2:0 + dither
+        //--------------------------------------------------------------------------
         uint8_t *dY = destImage->GetWritePtr(PLANAR_Y);
         uint8_t *dU = destImage->GetWritePtr(PLANAR_U);
         uint8_t *dV = destImage->GetWritePtr(PLANAR_V);
@@ -3659,7 +4433,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                     float *cb = r ? cb1 : cb0, *cr = r ? cr1 : cr0;
                     mapRow(rd, lt, rowY, rowU, rowV, rowY, cb, cr, w); // output luma in place
                     if ((2 * cy + r) < h)
-                        quantizeLumaRow(rowY, blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, dY + (size_t)y * pY, w, lt.simd);
+                        quantizeRow(rowY, blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, 0, dY + (size_t)y * pY, w,
+                                    219.0f, 16.0f, 235, lt.simd);
                 }
                 chromaRow420(cb0, cr0, cb1, cr1,
                              blueNoise + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
@@ -3690,16 +4465,33 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 }
             }
         });
+    }
+    if (resize)
+    {
+        // Scale (and subsample) the 16 bit SDR planes with swscale
+        const int fmt = q420 ? AV_PIX_FMT_YUV420P16 : AV_PIX_FMT_YUV444P16;
+        if (p->ctxOut && p->ctxOutFmt != fmt)
+        {
+            sws_freeContext(p->ctxOut);
+            p->ctxOut = NULL;
+        }
         if (!p->ctxOut)
         {
-            p->ctxOut = sws_getContext(w, h, AV_PIX_FMT_YUV444P16,
+            p->ctxOut = sws_getContext(w, h, (AVPixelFormat)fmt,
                                        p->dstWidth, p->dstHeight, AV_PIX_FMT_YUV420P,
                                        p->swsFlag, NULL, NULL, NULL);
             if (!p->ctxOut)
                 return false;
+            p->ctxOutFmt = fmt;
         }
         const uint8_t *srcPl[3] = { (uint8_t *)p->plane[0], (uint8_t *)p->plane[1], (uint8_t *)p->plane[2] };
         int srcPitch[3] = { p->planeStride * 2, p->planeStride * 2, p->planeStride * 2 };
+        if (q420)
+        {
+            srcPl[1] = (uint8_t *)p->outChroma[0];
+            srcPl[2] = (uint8_t *)p->outChroma[1];
+            srcPitch[1] = srcPitch[2] = p->outChromaStride * 2;
+        }
         uint8_t *dstData[3] = { destImage->GetWritePtr(PLANAR_Y), destImage->GetWritePtr(PLANAR_U), destImage->GetWritePtr(PLANAR_V) };
         int dstStride[3] = { (int)destImage->GetPitch(PLANAR_Y), (int)destImage->GetPitch(PLANAR_U), (int)destImage->GetPitch(PLANAR_V) };
         sws_scale(p->ctxOut, srcPl, srcPitch, 0, h, dstData, dstStride);
