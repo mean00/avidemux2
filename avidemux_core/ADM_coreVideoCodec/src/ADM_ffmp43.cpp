@@ -323,7 +323,6 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
   _drain=false;
   _done=false;
   _keepFeeding=false;
-  _sendAgain = false;
   _endOfStream=false;
   _setBpp=false;
   _setFcc=false;
@@ -447,6 +446,7 @@ bool decoderFF::lavSetupFinish(void)
  */
 void decoderFF::lavFree(void)
 {
+    clearPendingPackets();
     if (!_context) return;
 
     avcodec_free_context(&_context);
@@ -734,6 +734,7 @@ bool decoderFF::decodeFull (void)
 */
 bool    decoderFF::flush(void)
 {
+    clearPendingPackets();
     if(_context)
         avcodec_flush_buffers(_context);
     _drain=false;
@@ -780,6 +781,124 @@ bool decoderFF::decodeErrorHandler(int code)
     return true;
 }
 
+#define ADM_FF_MAX_PENDING_PACKETS 16
+/**
+    \fn clearPendingPackets
+    \brief Discard packets refused by the decoder, e.g. on seek
+*/
+void decoderFF::clearPendingPackets(void)
+{
+    while(!_pendingPackets.empty())
+    {
+        AVPacket *pkt = _pendingPackets.front();
+        _pendingPackets.pop_front();
+        av_packet_free(&pkt);
+    }
+}
+/**
+    \fn sendPendingPackets
+    \brief Resubmit packets previously refused with EAGAIN, oldest first.
+    \return AVERROR(EAGAIN) if the decoder still refuses input, else the first other error or 0
+*/
+int decoderFF::sendPendingPackets(void)
+{
+    int err = 0;
+    while(!_pendingPackets.empty())
+    {
+        AVPacket *pkt = _pendingPackets.front();
+        int ret = avcodec_send_packet(_context, pkt);
+        if(ret == AVERROR(EAGAIN))
+            return ret;
+        if(ret)
+        {
+            char er[AV_ERROR_MAX_STRING_SIZE]={0};
+            av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, ret);
+            ADM_warning("Ignoring error %d resubmitting packet to decoder (\"%s\")\n",ret,er);
+            if(!err)
+                err = ret;
+        }
+        _pendingPackets.pop_front();
+        av_packet_free(&pkt);
+    }
+    return err;
+}
+/**
+    \fn sendPacket
+    \brief Submit a compressed image to the decoder.
+    libavcodec may refuse a packet with EAGAIN until a decoded picture has been retrieved,
+    even if a picture can be retrieved right away. This happens e.g. with the HEVC decoder
+    from FFmpeg 8+ when more than one picture becomes ready for output at once. Such packets
+    are kept and resubmitted before any newer one, as dropping them breaks the references.
+    With in == NULL, only resubmit pending packets, then signal end of stream when draining.
+    \return error from avcodec_send_packet() other than EAGAIN, 0 otherwise
+*/
+int decoderFF::sendPacket(ADMCompressedImage *in)
+{
+    int ret = sendPendingPackets();
+    if(_drain || !in)
+    {
+        if(_drain && !_done && _pendingPackets.empty())
+        {
+            avcodec_send_packet(_context, NULL);
+            _done = true;
+        }
+        return (ret == AVERROR(EAGAIN)) ? 0 : ret;
+    }
+
+    _packet->data = in->data;
+    _packet->size = in->dataLength;
+    _packet->pts = in->demuxerPts;
+
+    if(in->flags&AVI_KEY_FRAME)
+        _packet->flags = AV_PKT_FLAG_KEY;
+    else
+        _packet->flags = 0;
+
+    if(ret != AVERROR(EAGAIN))
+    {
+        int err = avcodec_send_packet(_context, _packet);
+        if(err != AVERROR(EAGAIN))
+        {
+            av_packet_unref(_packet);
+            if(err && !(_context->codec_id == AV_CODEC_ID_AV1 && err == AVERROR(ENOSYS)))
+            {
+                char er[AV_ERROR_MAX_STRING_SIZE]={0};
+                av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, err);
+                ADM_warning("Ignoring error %d submitting packet to decoder (\"%s\")\n",err,er);
+            }
+            return err ? err : ret;
+        }
+    }
+    // The decoder doesn't accept input right now, keep a copy as in->data will be reused.
+    AVPacket *copy = NULL;
+    if(_pendingPackets.size() >= ADM_FF_MAX_PENDING_PACKETS)
+        ADM_warning("Too many packets refused by decoder, dropping packet with pts %" PRId64"\n",in->demuxerPts);
+    else if(NULL == (copy = av_packet_alloc()) || av_packet_ref(copy, _packet) < 0)
+    {
+        ADM_error("Cannot store packet refused by decoder, dropping it.\n");
+        av_packet_free(&copy);
+    }else
+    {
+        _pendingPackets.push_back(copy);
+    }
+    av_packet_unref(_packet);
+    return (ret == AVERROR(EAGAIN)) ? 0 : ret;
+}
+/**
+    \fn receiveFrame
+    \brief Wrapper around avcodec_receive_frame() resubmitting pending packets if the decoder asks for input
+*/
+int decoderFF::receiveFrame(AVFrame *frame)
+{
+    int ret = avcodec_receive_frame(_context, frame);
+    if(ret == AVERROR(EAGAIN) && !_pendingPackets.empty())
+    {
+        sendPacket(NULL);
+        ret = avcodec_receive_frame(_context, frame);
+    }
+    return ret;
+}
+
 /**
     \fn uncompress
     \brief Actually decode an image
@@ -823,23 +942,10 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
   //printf("Incoming Pts :%"PRId64"\n",out->Pts);
     if(_drain)
     {
-        if(!_done)
-        {
-            avcodec_send_packet(_context, NULL);
-            _done=true;
-        }
+        sendPacket(NULL);
     }else
     {
-        _packet->data = in->data;
-        _packet->size = in->dataLength;
-        _packet->pts = in->demuxerPts;
-
-        if(in->flags&AVI_KEY_FRAME)
-            _packet->flags = AV_PKT_FLAG_KEY;
-        else
-            _packet->flags = 0;
-
-        ret = avcodec_send_packet(_context, _packet);
+        ret = sendPacket(in);
 
         // Special case AV1: there is no native sw decoder in libavcodec
         // and getting ENOSYS now means hw decoder is not available and
@@ -848,20 +954,9 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
         if(_context->codec_id == AV_CODEC_ID_AV1 && ret == AVERROR(ENOSYS))
         {
             ADM_warning("No working hw decoder for AV1 available, giving up.\n");
-            av_packet_unref(_packet);
             _initCompleted = false;
             return false;
         }
-
-        if(ret && ret != AVERROR(EAGAIN))
-        {
-            char er[AV_ERROR_MAX_STRING_SIZE]={0};
-            av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, ret);
-            ADM_warning("Ignoring error %d submitting packet to decoder (\"%s\")\n",ret,er);
-        }
-        _sendAgain = (ret == AVERROR(EAGAIN));
-
-        av_packet_unref(_packet);
 
         // HW accel may be setup by now if this has been the very first packet. In this case
         // ask the hw decoder to collect the decoded picture.
@@ -882,7 +977,7 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
         }
     }
 
-    ret = avcodec_receive_frame(_context, _frame);
+    ret = receiveFrame(_frame);
 
     out->_qStride = 0; // Default = no quant
 

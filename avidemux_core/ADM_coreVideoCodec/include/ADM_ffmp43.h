@@ -30,6 +30,8 @@ extern "C"
 }
 #include "ADM_hwAccel.h"
 
+#include <deque>
+
 extern "C"
 {
 typedef void (AV_FATAL_HANDLER)(const char *why,int fileno,const char *filewhereitcrashed);
@@ -65,7 +67,6 @@ protected:
            bool         _drain;
            bool         _done;
            bool         _keepFeeding;
-           bool         _sendAgain;
            bool         _endOfStream;
            bool         _setBpp;
            bool         _setFcc;
@@ -79,6 +80,7 @@ protected:
            uint32_t     _fcc;
            AVFrame      *_frame;
            AVPacket     *_packet;
+           std::deque<AVPacket *> _pendingPackets; // refused by avcodec_send_packet() with EAGAIN, to be resubmitted
            uint32_t     _gmc;
            uint32_t     _usingMT;
            uint32_t     _threads;
@@ -93,6 +95,7 @@ protected:
            bool         lavSetupPrepare(AVCodecID cid);
            bool         lavSetupFinish(void);
            void         lavFree(void);
+           int          sendPendingPackets(void);
 
 public:
                         decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen, uint8_t *extraData,uint32_t bpp);
@@ -129,8 +132,6 @@ public:
         virtual uint32_t getPARHeight (void);
         virtual bool decodeErrorHandler(int code);
         virtual bool keepFeeding(void) { return _keepFeeding; }
-        virtual bool getSendAgain(void) { return _sendAgain; }
-        virtual void setSendAgain(bool yesno) { _sendAgain = yesno; }
         virtual bool endOfStreamReached(void) { return _endOfStream; }
         virtual void setEndOfStream(bool reached) { _endOfStream=reached; }
         virtual bool getDrainingState(void) { return _drain; }
@@ -146,7 +147,9 @@ public:
                           }
         // for hw accel
         AVFrame *getFramePointer() {return _frame;}
-        AVPacket *getPacketPointer(void) { return _packet; }
+        int             sendPacket(ADMCompressedImage *in);
+        int             receiveFrame(AVFrame *frame);
+        void            clearPendingPackets(void);
         ADM_pixelFormat admPixFrmtFromLav(AVPixelFormat pix_fmt, bool * swap);
         ADM_colorPrimaries admColPriFromLav(AVColorPrimaries color_primaries);
         ADM_colorTrC    admColTrcFromLav(AVColorTransferCharacteristic color_trc);
