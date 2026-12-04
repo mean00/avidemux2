@@ -84,8 +84,10 @@ static optionDesc myOptions[] = {
     {RESET_ENCODER_ON_VIDEO_LOAD, "reset_encoder_on_video_load", ADM_param_bool, "0", 0, 1},
     {PICTURES_LOAD_IN_REVERSE_ORDER, "pictures.load_in_reverse_order", ADM_param_bool, "0", 0, 1},
     {PICTURES_FPS_TYPE, "pictures.fps_type", ADM_param_uint32_t, "1", 0, 6},
-    {HDR_TONEMAPPING, "hdr.tonemapping", ADM_param_uint32_t, "1", 0, 99},
-    {HDR_TARGET_LUMINANCE, "hdr.target_luminance", ADM_param_float, "100.0", 0.0, 1000.0},
-    {HDR_OUT_OF_GAMUT_HANDLING, "hdr.out_of_gamut_handling", ADM_param_uint32_t, "0", 0, 99},
+    {HDR_TONE_MAPPING, "hdr.tone_mapping", ADM_param_uint32_t, "0", 0, 12},
+    {HDR_GAMUT_MAPPING, "hdr.gamut_mapping", ADM_param_uint32_t, "0", 0, 8},
+    {HDR_TARGET_PEAK, "hdr.target_peak", ADM_param_float, "203.0", 50.0, 1000.0},
+    {HDR_PEAK_DETECTION, "hdr.peak_detection", ADM_param_bool, "1", 0, 1},
+    {HDR_QUALITY, "hdr.quality", ADM_param_uint32_t, "1", 0, 2},
     {INDEXING_INDEXING_FLAGS, "indexing.indexing_flags", ADM_param_uint32_t, "0", 0, 4294967295},
 };

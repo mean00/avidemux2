@@ -139,9 +139,11 @@ uint8_t DIA_Preferences(void)
     bool askPortAvisynth = false;
     uint32_t defaultPortAvisynth = 9999;
 
-    uint32_t toneMappingHDR = 1;
-    uint32_t outOfGamutHDR = 0;
+    uint32_t toneMappingHDR = DEFAULT_TONEMAPPING_HDR;
+    uint32_t gamutMappingHDR = DEFAULT_GAMUT_MAPPING_HDR;
     float targetLumHDR = DEFAULT_TARGET_LUMINANCE_HDR;
+    bool peakDetectionHDR = DEFAULT_PEAK_DETECTION_HDR;
+    uint32_t qualityHDR = DEFAULT_QUALITY_HDR;
 
 #ifdef USE_SDL
     std::string currentSdlDriver = getSdlDriverName();
@@ -230,12 +232,16 @@ uint8_t DIA_Preferences(void)
 #endif
 
     // HDR
-    if (!prefs->get(HDR_TONEMAPPING, &toneMappingHDR))
-        toneMappingHDR = 1;
-    if (!prefs->get(HDR_TARGET_LUMINANCE, &targetLumHDR))
+    if (!prefs->get(HDR_TONE_MAPPING, &toneMappingHDR) || toneMappingHDR >= ADM_HDR_TONEMAP_NB)
+        toneMappingHDR = DEFAULT_TONEMAPPING_HDR;
+    if (!prefs->get(HDR_GAMUT_MAPPING, &gamutMappingHDR) || gamutMappingHDR >= ADM_HDR_GAMUT_NB)
+        gamutMappingHDR = DEFAULT_GAMUT_MAPPING_HDR;
+    if (!prefs->get(HDR_TARGET_PEAK, &targetLumHDR))
         targetLumHDR = DEFAULT_TARGET_LUMINANCE_HDR;
-    if (!prefs->get(HDR_OUT_OF_GAMUT_HANDLING, &outOfGamutHDR))
-        outOfGamutHDR = 0;
+    if (!prefs->get(HDR_PEAK_DETECTION, &peakDetectionHDR))
+        peakDetectionHDR = DEFAULT_PEAK_DETECTION_HDR;
+    if (!prefs->get(HDR_QUALITY, &qualityHDR) || qualityHDR >= ADM_HDR_QUALITY_NB)
+        qualityHDR = DEFAULT_QUALITY_HDR;
 
     // Alsa
 #ifdef ALSA_SUPPORT
@@ -701,28 +707,54 @@ uint8_t DIA_Preferences(void)
 #endif
     // HDR
     diaMenuEntry toneMapEntries[] = {
-        {0, QT_TRANSLATE_NOOP("adm", "Disabled"), NULL},
-        {1, QT_TRANSLATE_NOOP("adm", "Fast YUV"), NULL},
-        {2, QT_TRANSLATE_NOOP("adm", "RGB clipping"), NULL},
-        {3, QT_TRANSLATE_NOOP("adm", "RGB soft limit"), NULL},
-        {4, QT_TRANSLATE_NOOP("adm", "RGB Reinhard"), NULL},
-        {5, QT_TRANSLATE_NOOP("adm", "RGB Hable"), NULL}
-        //,{2,    QT_TRANSLATE_NOOP("adm","TODO"),NULL}
-    };
-    diaElemMenu menuToneMapHDR(&toneMappingHDR, QT_TRANSLATE_NOOP("adm", "Default _tone mapping method:"),
+        {ADM_HDR_TONEMAP_DISABLED, QT_TRANSLATE_NOOP("adm", "Disabled"), NULL},
+        {ADM_HDR_TONEMAP_SPLINE, QT_TRANSLATE_NOOP("adm", "Spline (default)"), NULL},
+        {ADM_HDR_TONEMAP_BT2390, QT_TRANSLATE_NOOP("adm", "ITU-R BT.2390 EETF"), NULL},
+        {ADM_HDR_TONEMAP_BT2446A, QT_TRANSLATE_NOOP("adm", "ITU-R BT.2446 Method A"), NULL},
+        {ADM_HDR_TONEMAP_ST2094_40, QT_TRANSLATE_NOOP("adm", "SMPTE ST 2094-40 (HDR10+)"), NULL},
+        {ADM_HDR_TONEMAP_ST2094_10, QT_TRANSLATE_NOOP("adm", "SMPTE ST 2094-10"), NULL},
+        {ADM_HDR_TONEMAP_REINHARD, QT_TRANSLATE_NOOP("adm", "Reinhard"), NULL},
+        {ADM_HDR_TONEMAP_MOBIUS, QT_TRANSLATE_NOOP("adm", "Mobius"), NULL},
+        {ADM_HDR_TONEMAP_HABLE, QT_TRANSLATE_NOOP("adm", "Hable (filmic)"), NULL},
+        {ADM_HDR_TONEMAP_GAMMA, QT_TRANSLATE_NOOP("adm", "Gamma"), NULL},
+        {ADM_HDR_TONEMAP_LINEAR, QT_TRANSLATE_NOOP("adm", "Linear (perceptual)"), NULL},
+        {ADM_HDR_TONEMAP_LINEAR_LIGHT, QT_TRANSLATE_NOOP("adm", "Linear light"), NULL},
+        {ADM_HDR_TONEMAP_CLIP, QT_TRANSLATE_NOOP("adm", "Clip"), NULL}};
+    diaElemMenu menuToneMapHDR(&toneMappingHDR, QT_TRANSLATE_NOOP("adm", "Default _tone mapping:"),
                                NB_ITEMS(toneMapEntries), toneMapEntries);
+
+    diaMenuEntry gamutMapEntries[] = {
+        {ADM_HDR_GAMUT_PERCEPTUAL, QT_TRANSLATE_NOOP("adm", "Perceptual (default)"), NULL},
+        {ADM_HDR_GAMUT_RELATIVE, QT_TRANSLATE_NOOP("adm", "Relative colorimetric"), NULL},
+        {ADM_HDR_GAMUT_SATURATION, QT_TRANSLATE_NOOP("adm", "Saturation"), NULL},
+        {ADM_HDR_GAMUT_ABSOLUTE, QT_TRANSLATE_NOOP("adm", "Absolute colorimetric"), NULL},
+        {ADM_HDR_GAMUT_DESATURATE, QT_TRANSLATE_NOOP("adm", "Desaturate"), NULL},
+        {ADM_HDR_GAMUT_DARKEN, QT_TRANSLATE_NOOP("adm", "Darken"), NULL},
+        {ADM_HDR_GAMUT_CLIP, QT_TRANSLATE_NOOP("adm", "Clip"), NULL},
+        {ADM_HDR_GAMUT_LINEAR, QT_TRANSLATE_NOOP("adm", "Linear desaturation"), NULL},
+        {ADM_HDR_GAMUT_HIGHLIGHT, QT_TRANSLATE_NOOP("adm", "Highlight out of gamut pixels"), NULL}};
+    diaElemMenu menuGamutMapHDR(&gamutMappingHDR, QT_TRANSLATE_NOOP("adm", "Default _gamut mapping:"),
+                                NB_ITEMS(gamutMapEntries), gamutMapEntries);
+
+    diaMenuEntry qualityEntries[] = {
+        {ADM_HDR_QUALITY_FAST, QT_TRANSLATE_NOOP("adm", "Fast preview"), NULL},
+        {ADM_HDR_QUALITY_BALANCED, QT_TRANSLATE_NOOP("adm", "Balanced"), NULL},
+        {ADM_HDR_QUALITY_HIGH, QT_TRANSLATE_NOOP("adm", "High (slow)"), NULL}};
+    diaElemMenu menuQualityHDR(&qualityHDR, QT_TRANSLATE_NOOP("adm", "Default _quality:"),
+                               NB_ITEMS(qualityEntries), qualityEntries);
+
+    diaElemToggle togglePeakDetectionHDR(&peakDetectionHDR, QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection by default"));
 
     ELEM_TYPE_FLOAT dTargetLumHDR = targetLumHDR;
     diaElemFloatResettable floatTargetLumHDR(&dTargetLumHDR, QT_TRANSLATE_NOOP("adm", "Target peak luminance (nits):"),
-                                             0., 1000., DEFAULT_TARGET_LUMINANCE_HDR);
-    diaMenuEntry outOfGamutEntries[] = {{0, QT_TRANSLATE_NOOP("adm", "Clipping"), NULL},
-                                        {1, QT_TRANSLATE_NOOP("adm", "Compression"), NULL}};
-    diaElemMenu menuOutOfGamutHDR(&outOfGamutHDR, QT_TRANSLATE_NOOP("adm", "Default out of gamut handling:"),
-                                  NB_ITEMS(outOfGamutEntries), outOfGamutEntries);
+                                             50., 1000., DEFAULT_TARGET_LUMINANCE_HDR,
+                                             QT_TRANSLATE_NOOP("adm", "Luminance of SDR white. 203 nits maps the HDR reference white to SDR white."));
 
-    diaElemFrame frameHDR(QT_TRANSLATE_NOOP("adm", "HDR"));
+    diaElemFrame frameHDR(QT_TRANSLATE_NOOP("adm", "HDR tone mapping"));
     frameHDR.swallow(&menuToneMapHDR);
-    frameHDR.swallow(&menuOutOfGamutHDR);
+    frameHDR.swallow(&menuQualityHDR);
+    frameHDR.swallow(&menuGamutMapHDR);
+    frameHDR.swallow(&togglePeakDetectionHDR);
     frameHDR.swallow(&floatTargetLumHDR);
 
     diaElem *diaPostProc[] = {
@@ -1028,10 +1060,12 @@ uint8_t DIA_Preferences(void)
         prefs->set(INDEXING_INDEXING_FLAGS, indexingFlags);
 
         // HDR
-        prefs->set(HDR_TONEMAPPING, toneMappingHDR);
+        prefs->set(HDR_TONE_MAPPING, toneMappingHDR);
+        prefs->set(HDR_GAMUT_MAPPING, gamutMappingHDR);
         targetLumHDR = dTargetLumHDR;
-        prefs->set(HDR_TARGET_LUMINANCE, targetLumHDR);
-        prefs->set(HDR_OUT_OF_GAMUT_HANDLING, outOfGamutHDR);
+        prefs->set(HDR_TARGET_PEAK, targetLumHDR);
+        prefs->set(HDR_PEAK_DETECTION, peakDetectionHDR);
+        prefs->set(HDR_QUALITY, qualityHDR);
 
         // Initialise SDL again as driver may have changed
 #ifdef USE_SDL

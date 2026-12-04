@@ -618,22 +618,22 @@ uint8_t ADM_Composer::getPostProc( uint32_t *type, uint32_t *strength, bool *swa
 /**
     \fn setHDRConfig
 */
-uint8_t ADM_Composer::setHDRConfig( uint32_t toneMappingMethod, float saturationAdjust, float boostAdjust, bool adaptiveRGB, uint32_t gamutMethod)
+uint8_t ADM_Composer::setHDRConfig( uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetection, float peakPercentile, float filmStrength, uint32_t quality)
 {
     if(!_segments.getNbRefVideos()) return 0;
     if(!_hdrConfig) return 0;
-    _hdrConfig->setConfig(toneMappingMethod, saturationAdjust, boostAdjust, adaptiveRGB, gamutMethod);
+    _hdrConfig->setConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
     return 1;
 }
 /**
     \fn getHDRConfig
 */
 
-uint8_t ADM_Composer::getHDRConfig( uint32_t * toneMappingMethod, float * saturationAdjust, float * boostAdjust, bool * adaptiveRGB, uint32_t * gamutMethod)
+uint8_t ADM_Composer::getHDRConfig( uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetection, float * peakPercentile, float * filmStrength, uint32_t * quality)
 {
     if(!_segments.getNbRefVideos()) return 0;
     if(!_hdrConfig) return 0;
-    _hdrConfig->getConfig(toneMappingMethod, saturationAdjust, boostAdjust, adaptiveRGB, gamutMethod);
+    _hdrConfig->getConfig(toneMappingMethod, gamutMethod, peakDetection, peakPercentile, filmStrength, quality);
     return 1;
 }
 /**
