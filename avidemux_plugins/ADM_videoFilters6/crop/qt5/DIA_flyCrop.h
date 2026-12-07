@@ -40,7 +40,6 @@ public:
     void        setCropMargins(int marginLeft, int marginRight, int marginTop, int marginBottom);
 
     void        hideRubber(bool hidden);
-    void        hideRubberGrips(bool hideTopLeft, bool hideBottomRight);
     void        adjustRubber(int x, int y, int w, int h);
     bool        stateOfRubber(void) {return rubber_is_hidden;}
     int         lockRubber(bool lock);
