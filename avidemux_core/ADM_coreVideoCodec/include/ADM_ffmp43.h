@@ -75,7 +75,8 @@ protected:
            uint8_t      _refCopy;
            uint32_t     _bpp;
            AVCodecContext *_context;
-           uint8_t      *_extraDataCopy;
+           uint8_t      *_extraDataCopy; // owned by decoderFF, each context gets its own copy
+           void          attachExtraData(void);
            int          _extraDataLen;
            uint32_t     _fcc;
            AVFrame      *_frame;
@@ -216,10 +217,7 @@ FF_SIMPLE_DECLARE(decoderFFH265,
   if (_setFcc) {\
     _context->codec_tag=_fcc; \
   }\
-  if (_extraDataCopy) {\
-    _context->extradata = _extraDataCopy;\
-    _context->extradata_size = _extraDataLen;\
-  }\
+  attachExtraData(); \
   if (_usingMT) {\
     _context->thread_count = _threads;\
   }\
