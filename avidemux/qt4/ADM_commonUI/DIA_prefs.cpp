@@ -559,6 +559,10 @@ uint8_t DIA_Preferences(void)
                                 ,
                                 {RENDER_SDL3, QT_TRANSLATE_NOOP("adm", "SDL3"), NULL}
 #endif
+#ifdef USE_VULKAN_DISPLAY
+                                ,
+                                {RENDER_VULKAN, QT_TRANSLATE_NOOP("adm", "Vulkan"), NULL}
+#endif
     };
     diaElemMenu menuVideoMode(&render, QT_TRANSLATE_NOOP("adm", "Video _display:"), NB_ITEMS(videoMode), videoMode);
 #ifdef USE_SDL

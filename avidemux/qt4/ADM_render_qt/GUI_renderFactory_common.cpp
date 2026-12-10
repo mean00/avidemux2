@@ -33,6 +33,10 @@ extern VideoRenderBase *spawnSdlRender();
 #if defined(USE_OPENGL)
 extern VideoRenderBase *RenderSpawnQtGl(void);
 #endif
+
+#if defined(USE_VULKAN_DISPLAY)
+extern VideoRenderBase *spawnVulkanRender(void);
+#endif
 /**                                                                                                                    \
  *                                                                                                                     \
  *                                                                                                                     \
@@ -91,6 +95,13 @@ VideoRenderBase *spawnCommonRenderer(ADM_RENDER_TYPE preferred, ADM_renderContex
 #if defined(USE_SDL3)
     case RENDER_SDL3: {
         TRY_RENDERER_SPAWN_ALL(spawnSdl3Render, "SDL3")
+    }
+    break;
+#endif
+#if defined(USE_VULKAN_DISPLAY)
+    case RENDER_VULKAN: {
+        // X11, Wayland (native surface) and Win32: no Wayland skip
+        TRY_RENDERER_SPAWN_ALL(spawnVulkanRender, "Vulkan")
     }
     break;
 #endif

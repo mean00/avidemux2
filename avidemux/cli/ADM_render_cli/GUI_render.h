@@ -91,6 +91,9 @@ typedef enum
 #ifdef USE_DXVA2
     RENDER_DXVA2 = 6,
 #endif // USE_DXVA2
+    // Same values as the Qt list: gui_main.cpp (shared with the Qt UI) checks them
+    RENDER_SDL3 = 11,
+    RENDER_VULKAN = 12,
 
     RENDER_LAST
 
