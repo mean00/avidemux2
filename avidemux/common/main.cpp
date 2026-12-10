@@ -103,6 +103,10 @@ extern bool initNvDecDecoder(void);
 extern bool admNvDec_exitCleanup(void);
 #endif
 
+#ifdef USE_VULKAN
+#include "ADM_coreVulkan.h"
+#endif
+
 void abortExitHandler(void);
 
 typedef struct
@@ -389,6 +393,11 @@ int startAvidemux(int argc, char *argv[])
             exit(-1);
         }
     }
+
+#if defined(USE_VULKAN)
+    // The shared Vulkan device is also used by the encoders (CLI included): always release it at exit
+    listOfHwCleanup.push_back(admVulkan_exitCleanup);
+#endif
 
 #if (ADM_UI_TYPE_BUILD != ADM_UI_CLI)
 
