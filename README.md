@@ -61,14 +61,11 @@ Install [Homebrew](https://github.com/Homebrew/brew)
 
 Install required build dependencies:
 ```
-brew install cmake pkg-config nasm yasm qt xvid x264 x265 libvpx aom opus fdk-aac lame libass mp4v2 a52dec
-```
-> Alternatively, install the same formulae from the `Brewfile` in the source directory.
-> `--force` is required since Homebrew has disabled `fdk-aac` for not meeting its
-> license policy, without it the installation of `fdk-aac` fails:
-```
 brew bundle install --force
 ```
+This installs the formulae listed in the `Brewfile` of the source directory, so
+run it from there. `--force` is required since Homebrew has disabled `fdk-aac`
+for not meeting its license policy, without it the installation of `fdk-aac` fails.
 
 Build Avidemux (Apple Silicon):  
 It may be necessary to install Xcode, not just Command Line Tools, else creation of app bundle fails.
