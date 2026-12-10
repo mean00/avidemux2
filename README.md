@@ -63,9 +63,11 @@ Install required build dependencies:
 ```
 brew install cmake pkg-config nasm yasm qt xvid x264 x265 libvpx aom opus fdk-aac lame libass mp4v2 a52dec
 ```
-> Alternatively, install the same formulae from the `Brewfile` in the source directory:
+> Alternatively, install the same formulae from the `Brewfile` in the source directory.
+> `--force` is required since Homebrew has disabled `fdk-aac` for not meeting its
+> license policy, without it the installation of `fdk-aac` fails:
 ```
-brew bundle install
+brew bundle install --force
 ```
 
 Build Avidemux (Apple Silicon):  
