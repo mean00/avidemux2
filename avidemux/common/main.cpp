@@ -105,6 +105,19 @@ extern bool admNvDec_exitCleanup(void);
 
 #ifdef USE_VULKAN
 #include "ADM_coreVulkan.h"
+#if ADM_UI_TYPE_BUILD == ADM_UI_CLI
+bool vulkanProbe(void)
+{
+    return false;
+}
+bool initVulkanDecoder(void)
+{
+    return false;
+}
+#else
+extern bool vulkanProbe(void);
+extern bool initVulkanDecoder(void);
+#endif
 #endif
 
 void abortExitHandler(void);
@@ -400,6 +413,11 @@ int startAvidemux(int argc, char *argv[])
 #endif
 
 #if (ADM_UI_TYPE_BUILD != ADM_UI_CLI)
+
+#if defined(USE_VULKAN)
+    // Registered first: when the user enables Vulkan decoding it wins over the other enabled backends
+    PROBE_HW_ACCEL(vulkanProbe, Vulkan, initVulkanDecoder, admDummyHwCleanup)
+#endif
 
 #if defined(USE_DXVA2)
     PROBE_HW_ACCEL(dxva2Probe, DXVA2, initDXVA2Decoder, admDxva2_exitCleanup)

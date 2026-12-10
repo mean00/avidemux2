@@ -103,6 +103,8 @@ ADMImage::ADMImage(uint32_t width, uint32_t height,ADM_IMAGE_TYPE type)
         _colorPrim=ADM_COL_PRI_BT709;
         _colorTrc=ADM_COL_TRC_BT709;
         _colorSpace=ADM_COL_SPC_BT709;
+        _srcPixfrmt=ADM_PIXFRMT_INVALID;
+        _srcColorSpace=ADM_COL_SPC_UNSPECIFIED;
         _chromaLoc=ADM_CHROMA_LOC_UNSPECIFIED;
         Pts=0;
         _imageType=type;
