@@ -399,13 +399,17 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
   _gmc = 0;
   _context = NULL;
   _codec = NULL;
-  _frame = NULL;
+  _packet = NULL;
   _extraDataCopy = NULL;
   _extraDataLen = 0;
   _refCopy = 0;
   _usingMT = 0;
   _bpp = bpp;
   _fcc = fcc;
+
+    hwDecoder = NULL;
+    _blacklistHwDecoder = false;
+    doviProfile5Warned = false;
 
   _frame=av_frame_alloc();
   if(!_frame)
@@ -426,9 +430,6 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
             _extraDataLen = extraDataLen;
         }
     }
-   hwDecoder=NULL;
-    _blacklistHwDecoder = false;
-    doviProfile5Warned = false;
 }
 
 //_____________________________________________________
@@ -473,6 +474,9 @@ void decoderFF::attachExtraData(void)
  */
 bool decoderFF::lavSetupPrepare(AVCodecID cid)
 {
+    if (!_packet || !_frame)
+        return false;
+
     _codec = avcodec_find_decoder(cid);
     if (!_codec)
     {
