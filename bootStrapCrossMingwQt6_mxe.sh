@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# Vulkan: the headers are downloaded at configure time. The Vulkan video
+# renderer and the GPU frame conversion / HDR tone mapping of the Vulkan
+# decoder need a shader compiler on the build *host* (apt install
+# glslang-tools); without it they are left out (the decoder then converts on
+# the CPU). vulkan-1.dll comes with the GPU driver.
+
 # Default config
 
 default_mxerootdir="/opt/mxe"

@@ -13,6 +13,7 @@ libsqlite3-dev \
 libxv-dev \
 libvdpau-dev \
 libva-dev \
+glslang-tools \
 libasound2-dev \
 libpulse-dev \
 qtbase5-dev \

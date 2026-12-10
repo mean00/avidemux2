@@ -58,7 +58,7 @@ RUN apt-get install -y \
     zip \
     build-essential pkg-config yasm \
     libsqlite3-dev \
-    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev \
+    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev glslang-tools \
     libasound2-dev libpulse-dev \
     qt6-base-dev \
     qt6-tools-dev \

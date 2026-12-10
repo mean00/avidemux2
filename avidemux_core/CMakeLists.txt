@@ -40,6 +40,7 @@ INCLUDE(admCheckFtello)
 INCLUDE(admAsNeeded)
 INCLUDE(admCheckVDPAU)
 INCLUDE(admCheckLibVA)
+INCLUDE(admCheckVulkan)
 INCLUDE(admCheckVideoToolbox)
 INCLUDE(admCheckSqlLite)
 
@@ -70,10 +71,12 @@ checkSqlite3()
 
 IF(WIN32) # AND NOT MSVC)
   INCLUDE(admCheckDxva2)
+  checkVulkan()
 ELSE()
   IF(UNIX AND NOT APPLE)  # linux /bsd/...
     checkVDPAU()
     checkLibVA()
+    checkVulkan()
   ELSE() # Apple
     checkVideoToolbox()
     # Silence missing nullability specifier warnings on macOS

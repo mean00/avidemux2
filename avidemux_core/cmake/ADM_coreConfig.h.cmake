@@ -32,6 +32,10 @@
 #cmakedefine USE_DXVA2
 // use videotoolbox hw decoding and encoding
 #cmakedefine USE_VIDEOTOOLBOX
+// use Vulkan hw decoding, display and encoding
+#cmakedefine USE_VULKAN
+// Vulkan display renderer (needs a SPIR-V compiler at build time)
+#cmakedefine USE_VULKAN_DISPLAY
 
 // 'gettimeofday' function is present
 #cmakedefine HAVE_GETTIMEOFDAY
