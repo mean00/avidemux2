@@ -17,6 +17,10 @@
 
 #include "ADM_default.h"
 #include "ADM_ffmp43.h"
+extern "C"
+{
+#include "libavutil/dovi_meta.h" // only needed here, not installed with the public headers
+}
 #include "DIA_coreToolkit.h"
 #include "prefs.h"
 #include "fourcc.h"
@@ -111,6 +115,9 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
     ADM_colorSpace cs = admColSpcFromLav(src->colorspace);
     if (cs != ADM_COL_SPC_UNSPECIFIED)
         out->_colorSpace = cs;
+    ADM_chromaLocation cl = validateChromaLocation(src->chroma_location);
+    if (cl != ADM_CHROMA_LOC_UNSPECIFIED)
+        out->_chromaLoc = cl;
     }
 #ifdef ADM_DEBUG
     if (out->_colorPrim == ADM_COL_PRI_UNSPECIFIED)
@@ -120,6 +127,10 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
     if (out->_colorSpace == ADM_COL_SPC_UNSPECIFIED)
         ADM_warning("Unspecified colorspace\n");
 #endif
+
+    // Dynamic metadata (HDR10+, Dolby Vision) is per frame: never carry it over from a previous frame.
+    // Static metadata (mastering display, content light level) is kept, it may come from the container.
+    out->_hdrInfo.resetDynamic();
 
     // process side data
     for (int i = 0; i < src->nb_side_data; i++)
@@ -178,44 +189,101 @@ uint8_t decoderFF::cloneColorInfo(const AVFrame *src, ADMImage *out)
                     if (sd->size < sizeof(AVDynamicHDRPlus))
                         break;
                     hdr_plus = (const AVDynamicHDRPlus *)sd->data;
-                    if (hdr_plus->num_windows > 0)
-                    {
-                        // CHEATING: assume num_windows==1; ATSC S34-301r2 A/341 Amendment – 2094-40 says: "The value of num_windows shall be 1."
-                        //           ignore bullshit parameters, like "elliptical pixel selector"; hope it's ok :)
-                        for (int rgb=0; rgb<3; rgb++)
-                        {
-                            out->_hdrInfo.maxSCL[rgb] = av_q2d(hdr_plus->params[0].maxscl[rgb]);
-                        }
-                        out->_hdrInfo.avgMaxRGB = av_q2d(hdr_plus->params[0].average_maxrgb);
-                        if (hdr_plus->params[0].tone_mapping_flag)
-                        {
-                            out->_hdrInfo.kneePoint[0] = av_q2d(hdr_plus->params[0].knee_point_x);
-                            out->_hdrInfo.kneePoint[1] = av_q2d(hdr_plus->params[0].knee_point_y);
-                        }
-                        if (hdr_plus->params[0].num_bezier_curve_anchors > 0)
-                        {
-                            for (int b=0; b<hdr_plus->params[0].num_bezier_curve_anchors; b++)
-                            {
-                                if (b >= 15)
-                                    break;
-                                out->_hdrInfo.bezierCurveAnchors[b] = av_q2d(hdr_plus->params[0].bezier_curve_anchors[b]);
-                            }
-                        }
-                        if (hdr_plus->params[0].color_saturation_mapping_flag)
-                        {
-                            out->_hdrInfo.colorSaturationWeight = av_q2d(hdr_plus->params[0].color_saturation_weight);
-                        }
-                    }
-                    out->_hdrInfo.targetMaxLuminance = av_q2d(hdr_plus->targeted_system_display_maximum_luminance);
-#ifdef ADM_DEBUG
-                    ADM_info("HDR maxSCL: %f, %f, %f\n",out->_hdrInfo.maxSCL[0],out->_hdrInfo.maxSCL[1],out->_hdrInfo.maxSCL[2]);
-                    ADM_info("HDR avgMaxRGB: %f\n",out->_hdrInfo.avgMaxRGB);
-                    ADM_info("HDR kneePoint: %f, %f\n",out->_hdrInfo.kneePoint[0],out->_hdrInfo.kneePoint[1]);
-                    ADM_info("HDR colorSaturationWeight: %f\n",out->_hdrInfo.colorSaturationWeight);
-                    ADM_info("HDR targetMaxLuminance: %f\n",out->_hdrInfo.targetMaxLuminance);
-#endif
+                    if (hdr_plus->num_windows < 1)
+                        break;
+                    // CHEATING: assume num_windows==1; ATSC S34-301r2 A/341 Amendment – 2094-40 says: "The value of num_windows shall be 1."
+                    //           ignore bullshit parameters, like "elliptical pixel selector"; hope it's ok :)
+                    ADM_HDR_Info *h = &out->_hdrInfo;
+                    const AVHDRPlusColorTransformParams *p = &hdr_plus->params[0];
+                    h->hdr10PlusAppVersion = hdr_plus->application_version;
+                    h->targetMaxLuminance = av_q2d(hdr_plus->targeted_system_display_maximum_luminance);
+                    for (int rgb=0; rgb<3; rgb++)
+                        h->maxSCL[rgb] = av_q2d(p->maxscl[rgb]);
+                    h->avgMaxRGB = av_q2d(p->average_maxrgb);
 
-                    //other fields are not implemented as of ATSC S34-301r2 A/341 Amendment – 2094-40 
+                    int np = p->num_distribution_maxrgb_percentiles;
+                    if (np > ADM_HDR_MAX_PERCENTILES)
+                        np = ADM_HDR_MAX_PERCENTILES;
+                    h->numPercentiles = np;
+                    for (int k=0; k<np; k++)
+                    {
+                        h->percentilePercentage[k] = p->distribution_maxrgb[k].percentage;
+                        h->percentileMaxRGB[k] = av_q2d(p->distribution_maxrgb[k].percentile);
+                    }
+                    h->fractionBrightPixels = av_q2d(p->fraction_bright_pixels);
+
+                    if (p->tone_mapping_flag)
+                    {
+                        h->toneMappingFlag = true;
+                        h->kneePoint[0] = av_q2d(p->knee_point_x);
+                        h->kneePoint[1] = av_q2d(p->knee_point_y);
+                        int na = p->num_bezier_curve_anchors;
+                        if (na > ADM_HDR_MAX_BEZIER_ANCHORS)
+                            na = ADM_HDR_MAX_BEZIER_ANCHORS;
+                        h->numBezierAnchors = na;
+                        for (int b=0; b<na; b++)
+                            h->bezierCurveAnchors[b] = av_q2d(p->bezier_curve_anchors[b]);
+                    }
+                    if (p->color_saturation_mapping_flag)
+                        h->colorSaturationWeight = av_q2d(p->color_saturation_weight);
+#ifdef ADM_DEBUG
+                    ADM_info("HDR10+ application version: %d\n",h->hdr10PlusAppVersion);
+                    ADM_info("HDR maxSCL: %f, %f, %f\n",h->maxSCL[0],h->maxSCL[1],h->maxSCL[2]);
+                    ADM_info("HDR avgMaxRGB: %f\n",h->avgMaxRGB);
+                    ADM_info("HDR percentiles: %d\n",h->numPercentiles);
+                    ADM_info("HDR tone mapping flag: %d, kneePoint: %f, %f, anchors: %d\n",(int)h->toneMappingFlag,h->kneePoint[0],h->kneePoint[1],h->numBezierAnchors);
+                    ADM_info("HDR colorSaturationWeight: %f\n",h->colorSaturationWeight);
+                    ADM_info("HDR targetMaxLuminance: %f\n",h->targetMaxLuminance);
+#endif
+                    //other fields are not implemented as of ATSC S34-301r2 A/341 Amendment – 2094-40
+                }
+                break;
+            case AV_FRAME_DATA_DOVI_METADATA:
+                {
+                    // The full allocation is larger than sizeof(AVDOVIMetadata): the struct only holds
+                    // the offsets of the header/mapping/color/ext blocks that follow it.
+                    const AVDOVIMetadata *dovi = (const AVDOVIMetadata *)sd->data;
+                    if (sd->size < sizeof(AVDOVIMetadata))
+                        break;
+                    ADM_HDR_Info *h = &out->_hdrInfo;
+                    const AVDOVIRpuDataHeader *hdr = av_dovi_get_header(dovi);
+                    const AVDOVIColorMetadata *color = av_dovi_get_color(dovi);
+                    // Same heuristic as FFmpeg's ff_dovi_guess_profile_hevc(); we do not pass the
+                    // container's DOVI configuration record to the decoder, so this is all we have.
+                    int profile = 0;
+                    switch (hdr->vdr_rpu_profile)
+                    {
+                        case 0:
+                            if (hdr->bl_video_full_range_flag)
+                                profile = 5;
+                            break;
+                        case 1:
+                            if (hdr->el_spatial_resampling_filter_flag && !hdr->disable_residual_flag)
+                                profile = (hdr->vdr_bit_depth == 12) ? 7 : 4;
+                            else
+                                profile = 8;
+                            break;
+                        default: break;
+                    }
+                    if (profile == 5 && !doviProfile5Warned)
+                    {
+                        ADM_warning("Dolby Vision profile 5 (IPT-PQ, no HDR10 base layer) is not supported, colors will be wrong.\n");
+                        doviProfile5Warned = true;
+                    }
+                    h->doviProfile = profile;
+                    h->doviSourceMinPQ = color->source_min_pq / 4095.0;
+                    h->doviSourceMaxPQ = color->source_max_pq / 4095.0;
+                    const AVDOVIDmData *l1 = av_dovi_find_level(dovi, 1);
+                    if (l1)
+                    {
+                        h->doviL1MinPQ = l1->l1.min_pq / 4095.0;
+                        h->doviL1MaxPQ = l1->l1.max_pq / 4095.0;
+                        h->doviL1AvgPQ = l1->l1.avg_pq / 4095.0;
+                    }
+#ifdef ADM_DEBUG
+                    ADM_info("Dolby Vision profile (guessed): %d, source PQ: %f..%f, L1 PQ min/max/avg: %f/%f/%f\n",
+                             profile, h->doviSourceMinPQ, h->doviSourceMaxPQ, h->doviL1MinPQ, h->doviL1MaxPQ, h->doviL1AvgPQ);
+#endif
                 }
                 break;
             default: break;
@@ -323,7 +391,6 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
   _drain=false;
   _done=false;
   _keepFeeding=false;
-  _sendAgain = false;
   _endOfStream=false;
   _setBpp=false;
   _setFcc=false;
@@ -332,11 +399,17 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
   _gmc = 0;
   _context = NULL;
   _codec = NULL;
-  _frame = NULL;
+  _packet = NULL;
+  _extraDataCopy = NULL;
+  _extraDataLen = 0;
   _refCopy = 0;
   _usingMT = 0;
   _bpp = bpp;
   _fcc = fcc;
+
+    hwDecoder = NULL;
+    _blacklistHwDecoder = false;
+    doviProfile5Warned = false;
 
   _frame=av_frame_alloc();
   if(!_frame)
@@ -347,17 +420,16 @@ decoderFF::decoderFF (uint32_t w, uint32_t h,uint32_t fcc, uint32_t extraDataLen
       return;
 
   printf ("[lavc] Build: %d\n", LIBAVCODEC_BUILD);
-  _extraDataCopy=NULL;
-  
-  if(extraDataLen)
+
+    if (extraDataLen && extraDataLen <= INT_MAX)
     {
-            _extraDataLen=(int)extraDataLen;
-            _extraDataCopy = (uint8_t *)av_malloc(extraDataLen + AV_INPUT_BUFFER_PADDING_SIZE);
-            memset(_extraDataCopy,0,extraDataLen+AV_INPUT_BUFFER_PADDING_SIZE);
-            memcpy(_extraDataCopy,extraData,extraDataLen);
+        _extraDataCopy = (uint8_t *)av_malloc(extraDataLen);
+        if (_extraDataCopy)
+        {
+            memcpy(_extraDataCopy, extraData, extraDataLen);
+            _extraDataLen = extraDataLen;
+        }
     }
-   hwDecoder=NULL;
-    _blacklistHwDecoder = false;
 }
 
 //_____________________________________________________
@@ -374,15 +446,37 @@ decoderFF::~decoderFF ()
   av_frame_free(&_frame);
   av_packet_free(&_packet);
 
-  _extraDataCopy=NULL; // freed by avcodec_free_context()
+  av_freep(&_extraDataCopy);
   delete hwDecoder;
   hwDecoder=NULL;
 }
+/**
+ * \fn attachExtraData
+ * \brief avcodec_free_context() frees the extradata, so every context gets its own copy:
+ *        the context may be freed and recreated (e.g. when a hw decoder fails and we fall back to sw).
+ */
+void decoderFF::attachExtraData(void)
+{
+    if (!_extraDataCopy || !_context)
+        return;
+    _context->extradata = (uint8_t *)av_mallocz(_extraDataLen + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (!_context->extradata)
+    {
+        _context->extradata_size = 0;
+        return;
+    }
+    memcpy(_context->extradata, _extraDataCopy, _extraDataLen);
+    _context->extradata_size = _extraDataLen;
+}
+
 /**
  * \fn lavSetupPrepare
  */
 bool decoderFF::lavSetupPrepare(AVCodecID cid)
 {
+    if (!_packet || !_frame)
+        return false;
+
     _codec = avcodec_find_decoder(cid);
     if (!_codec)
     {
@@ -410,11 +504,7 @@ bool decoderFF::lavSetupPrepare(AVCodecID cid)
         _context->bits_per_coded_sample = _bpp;
     if (_setFcc)
         _context->codec_tag = _fcc;
-    if (_extraDataCopy)
-    {
-        _context->extradata = _extraDataCopy;
-        _context->extradata_size = _extraDataLen;
-    }
+    attachExtraData();
     if (_usingMT)
         _context->thread_count = _threads;
 
@@ -447,6 +537,7 @@ bool decoderFF::lavSetupFinish(void)
  */
 void decoderFF::lavFree(void)
 {
+    clearPendingPackets();
     if (!_context) return;
 
     avcodec_free_context(&_context);
@@ -734,6 +825,7 @@ bool decoderFF::decodeFull (void)
 */
 bool    decoderFF::flush(void)
 {
+    clearPendingPackets();
     if(_context)
         avcodec_flush_buffers(_context);
     _drain=false;
@@ -780,6 +872,124 @@ bool decoderFF::decodeErrorHandler(int code)
     return true;
 }
 
+#define ADM_FF_MAX_PENDING_PACKETS 16
+/**
+    \fn clearPendingPackets
+    \brief Discard packets refused by the decoder, e.g. on seek
+*/
+void decoderFF::clearPendingPackets(void)
+{
+    while(!_pendingPackets.empty())
+    {
+        AVPacket *pkt = _pendingPackets.front();
+        _pendingPackets.pop_front();
+        av_packet_free(&pkt);
+    }
+}
+/**
+    \fn sendPendingPackets
+    \brief Resubmit packets previously refused with EAGAIN, oldest first.
+    \return AVERROR(EAGAIN) if the decoder still refuses input, else the first other error or 0
+*/
+int decoderFF::sendPendingPackets(void)
+{
+    int err = 0;
+    while(!_pendingPackets.empty())
+    {
+        AVPacket *pkt = _pendingPackets.front();
+        int ret = avcodec_send_packet(_context, pkt);
+        if(ret == AVERROR(EAGAIN))
+            return ret;
+        if(ret)
+        {
+            char er[AV_ERROR_MAX_STRING_SIZE]={0};
+            av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, ret);
+            ADM_warning("Ignoring error %d resubmitting packet to decoder (\"%s\")\n",ret,er);
+            if(!err)
+                err = ret;
+        }
+        _pendingPackets.pop_front();
+        av_packet_free(&pkt);
+    }
+    return err;
+}
+/**
+    \fn sendPacket
+    \brief Submit a compressed image to the decoder.
+    libavcodec may refuse a packet with EAGAIN until a decoded picture has been retrieved,
+    even if a picture can be retrieved right away. This happens e.g. with the HEVC decoder
+    from FFmpeg 8+ when more than one picture becomes ready for output at once. Such packets
+    are kept and resubmitted before any newer one, as dropping them breaks the references.
+    With in == NULL, only resubmit pending packets, then signal end of stream when draining.
+    \return error from avcodec_send_packet() other than EAGAIN, 0 otherwise
+*/
+int decoderFF::sendPacket(ADMCompressedImage *in)
+{
+    int ret = sendPendingPackets();
+    if(_drain || !in)
+    {
+        if(_drain && !_done && _pendingPackets.empty())
+        {
+            avcodec_send_packet(_context, NULL);
+            _done = true;
+        }
+        return (ret == AVERROR(EAGAIN)) ? 0 : ret;
+    }
+
+    _packet->data = in->data;
+    _packet->size = in->dataLength;
+    _packet->pts = in->demuxerPts;
+
+    if(in->flags&AVI_KEY_FRAME)
+        _packet->flags = AV_PKT_FLAG_KEY;
+    else
+        _packet->flags = 0;
+
+    if(ret != AVERROR(EAGAIN))
+    {
+        int err = avcodec_send_packet(_context, _packet);
+        if(err != AVERROR(EAGAIN))
+        {
+            av_packet_unref(_packet);
+            if(err && !(_context->codec_id == AV_CODEC_ID_AV1 && err == AVERROR(ENOSYS)))
+            {
+                char er[AV_ERROR_MAX_STRING_SIZE]={0};
+                av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, err);
+                ADM_warning("Ignoring error %d submitting packet to decoder (\"%s\")\n",err,er);
+            }
+            return err ? err : ret;
+        }
+    }
+    // The decoder doesn't accept input right now, keep a copy as in->data will be reused.
+    AVPacket *copy = NULL;
+    if(_pendingPackets.size() >= ADM_FF_MAX_PENDING_PACKETS)
+        ADM_warning("Too many packets refused by decoder, dropping packet with pts %" PRId64"\n",in->demuxerPts);
+    else if(NULL == (copy = av_packet_alloc()) || av_packet_ref(copy, _packet) < 0)
+    {
+        ADM_error("Cannot store packet refused by decoder, dropping it.\n");
+        av_packet_free(&copy);
+    }else
+    {
+        _pendingPackets.push_back(copy);
+    }
+    av_packet_unref(_packet);
+    return (ret == AVERROR(EAGAIN)) ? 0 : ret;
+}
+/**
+    \fn receiveFrame
+    \brief Wrapper around avcodec_receive_frame() resubmitting pending packets if the decoder asks for input
+*/
+int decoderFF::receiveFrame(AVFrame *frame)
+{
+    int ret = avcodec_receive_frame(_context, frame);
+    if(ret == AVERROR(EAGAIN) && !_pendingPackets.empty())
+    {
+        sendPacket(NULL);
+        ret = avcodec_receive_frame(_context, frame);
+    }
+    return ret;
+}
+
 /**
     \fn uncompress
     \brief Actually decode an image
@@ -823,23 +1033,10 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
   //printf("Incoming Pts :%"PRId64"\n",out->Pts);
     if(_drain)
     {
-        if(!_done)
-        {
-            avcodec_send_packet(_context, NULL);
-            _done=true;
-        }
+        sendPacket(NULL);
     }else
     {
-        _packet->data = in->data;
-        _packet->size = in->dataLength;
-        _packet->pts = in->demuxerPts;
-
-        if(in->flags&AVI_KEY_FRAME)
-            _packet->flags = AV_PKT_FLAG_KEY;
-        else
-            _packet->flags = 0;
-
-        ret = avcodec_send_packet(_context, _packet);
+        ret = sendPacket(in);
 
         // Special case AV1: there is no native sw decoder in libavcodec
         // and getting ENOSYS now means hw decoder is not available and
@@ -848,20 +1045,9 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
         if(_context->codec_id == AV_CODEC_ID_AV1 && ret == AVERROR(ENOSYS))
         {
             ADM_warning("No working hw decoder for AV1 available, giving up.\n");
-            av_packet_unref(_packet);
             _initCompleted = false;
             return false;
         }
-
-        if(ret && ret != AVERROR(EAGAIN))
-        {
-            char er[AV_ERROR_MAX_STRING_SIZE]={0};
-            av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, ret);
-            ADM_warning("Ignoring error %d submitting packet to decoder (\"%s\")\n",ret,er);
-        }
-        _sendAgain = (ret == AVERROR(EAGAIN));
-
-        av_packet_unref(_packet);
 
         // HW accel may be setup by now if this has been the very first packet. In this case
         // ask the hw decoder to collect the decoded picture.
@@ -882,7 +1068,7 @@ bool   decoderFF::uncompress (ADMCompressedImage * in, ADMImage * out)
         }
     }
 
-    ret = avcodec_receive_frame(_context, _frame);
+    ret = receiveFrame(_frame);
 
     out->_qStride = 0; // Default = no quant
 

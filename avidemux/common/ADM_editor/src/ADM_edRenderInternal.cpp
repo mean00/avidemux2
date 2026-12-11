@@ -280,12 +280,8 @@ bool ADM_Composer::DecodeNextPicture(uint32_t ref)
             img.demuxerPts,
             img.demuxerPts/1000);
     }
+    // Packets refused by libavcodec with EAGAIN are kept and resubmitted by the decoder.
     bool success = decompressImage(result,&img,ref);
-    // Handle libavcodec issue that both avcodec_send_packet()
-    // and subsequent avcodec_receive_frame() may return EAGAIN.
-    // In this case, retry with the same compressed image just once.
-    if (!success && vid->decoder->getSendAgain())
-        success = decompressImage(result,&img,ref);
 
     if (!success)
     {
@@ -619,8 +615,6 @@ bool ADM_Composer::DecodePictureUpToIntra(uint32_t ref,uint32_t frame)
         aprintf("[Decoder] Demuxer Frame %" PRIu32" pts=%" PRIu64" ms, %" PRIu64" us\n",vid->lastSentFrame,img.demuxerPts/1000,
                                                                     img.demuxerPts);
         bool success = decompressImage(result,&img,ref);
-        if (!success && vid->decoder->getSendAgain())
-            success = decompressImage(result,&img,ref);
         if (!success)
         {
             cache->invalidate(result);

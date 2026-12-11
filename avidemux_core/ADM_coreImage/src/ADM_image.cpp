@@ -42,19 +42,42 @@ ADM_HDR_Info::ADM_HDR_Info(void)
 {
     int j,k;
     for (j=0; j<3; j++)
-    {
         for (k=0; k<2; k++)
             primaries[j][k] = NAN;
+    whitePoint[0] = whitePoint[1] = NAN;
+    maxLuminance = minLuminance = maxCLL = maxFALL = NAN;
+    resetDynamic();
+}
+
+/**
+    \fn resetDynamic
+    \brief Reset the per-frame (HDR10+ / Dolby Vision) fields to "not present"
+*/
+void ADM_HDR_Info::resetDynamic(void)
+{
+    int j;
+    hdr10PlusAppVersion = -1;
+    for (j=0; j<3; j++)
         maxSCL[j] = NAN;
-    }
-    for (j=0; j<2; j++)
+    avgMaxRGB = NAN;
+    numPercentiles = 0;
+    for (j=0; j<ADM_HDR_MAX_PERCENTILES; j++)
     {
-        whitePoint[j] = NAN;
-        kneePoint[j] = NAN;
+        percentilePercentage[j] = -1;
+        percentileMaxRGB[j] = NAN;
     }
-    for (j=0; j<15; j++)
+    fractionBrightPixels = NAN;
+    targetMaxLuminance = NAN;
+    toneMappingFlag = false;
+    kneePoint[0] = kneePoint[1] = NAN;
+    numBezierAnchors = 0;
+    for (j=0; j<ADM_HDR_MAX_BEZIER_ANCHORS; j++)
         bezierCurveAnchors[j] = NAN;
-    maxLuminance = minLuminance = maxCLL = maxFALL = avgMaxRGB = colorSaturationWeight = targetMaxLuminance = NAN;
+    colorSaturationWeight = NAN;
+
+    doviProfile = -1;
+    doviSourceMinPQ = doviSourceMaxPQ = NAN;
+    doviL1MinPQ = doviL1MaxPQ = doviL1AvgPQ = NAN;
 }
 
 /**
@@ -80,6 +103,7 @@ ADMImage::ADMImage(uint32_t width, uint32_t height,ADM_IMAGE_TYPE type)
         _colorPrim=ADM_COL_PRI_BT709;
         _colorTrc=ADM_COL_TRC_BT709;
         _colorSpace=ADM_COL_SPC_BT709;
+        _chromaLoc=ADM_CHROMA_LOC_UNSPECIFIED;
         Pts=0;
         _imageType=type;
         quant=NULL;

@@ -98,9 +98,11 @@ struct  {
 	uint32_t fps_type;
 }pictures;
 struct  {
-	uint32_t tonemapping;
-	float target_luminance;
-	uint32_t out_of_gamut_handling;
+	uint32_t tone_mapping;
+	uint32_t gamut_mapping;
+	float target_peak;
+	bool peak_detection;
+	uint32_t quality;
 }hdr;
 struct  {
 	uint32_t indexing_flags;

@@ -147,7 +147,7 @@ resampleFps::resampleFps(  ADM_coreVideoFilter *previous,CONFcouple *setup) :
     }
     if(!frames[0]) frames[0]=new ADMImageDefault(info.width,info.height);
     if(!frames[1]) frames[1]=new ADMImageDefault(info.width,info.height);
-    motinp = new motin(info.width,info.height);
+    motinp = NULL;
     updateIncrement();
 }
 /**
@@ -159,7 +159,7 @@ resampleFps::~resampleFps()
     if(frames[0]) delete frames[0];
     if(frames[1]) delete frames[1];
     frames[0]=frames[1]=NULL;
-    delete motinp;
+    if (motinp) delete motinp;
 }
 /**
      \fn refill
@@ -254,12 +254,42 @@ again:
         int bl1,bl2;
         bl1 = round((diff2/(diff1+diff2)) * 256.0);
         bl2 = round((diff1/(diff1+diff2)) * 256.0);
+        bool done = false;
         if (bl1==0)
+        {
             image->duplicate(frames[1]);
+            done = true;
+        }
         else
         if (bl2==0)
+        {
             image->duplicate(frames[0]);
+            done = true;
+        }
         else
+        if (configuration.interpolation == 2)
+        {
+            if (motinp == NULL)
+            {
+                motinp = new motin(info.width,info.height);
+            }
+            if (!validMotionEstimation)
+            {
+                motinp->estimateMotion(frames[0],frames[1]);
+                validMotionEstimation = true;
+            }
+            if (motinp->sceneChanged())
+            {   // do not blend two different scenes, take the closer frame
+                image->duplicate(frames[(diff1 < diff2) ? 0 : 1]);
+                done = true;
+            }
+            else
+            {
+                image->copyInfo(frames[0]);
+                done = motinp->interpolate(image, diff1/(diff1+diff2));
+            }
+        }
+        if (!done)
         {
             image->duplicate(frames[0]);
             for (int p=0; p<3; p++)
@@ -282,17 +312,6 @@ again:
                     iptr += istride;
                     bptr += bstride;
                 }
-            }
-            
-            if (configuration.interpolation == 2)
-            {
-                if (!validMotionEstimation)
-                {
-                    motinp->createPyramids(frames[0],frames[1]);
-                    motinp->estimateMotion();
-                    validMotionEstimation = true;
-                }
-                motinp->interpolate(image, bl2);
             }
         }
     } else {

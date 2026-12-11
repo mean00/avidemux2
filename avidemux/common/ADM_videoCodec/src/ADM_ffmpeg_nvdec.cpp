@@ -283,27 +283,11 @@ bool decoderFFnvDec::uncompress(ADMCompressedImage *in, ADMImage *out)
 
     if(_parent->getDrainingState())
     {
-        if(!_parent->getDrainingInitiated())
-        {
-            avcodec_send_packet(_context, NULL);
-            _parent->setDrainingInitiated(true);
-        }
+        _parent->sendPacket(NULL); // resubmit pending packets, then signal end of stream
     }else if(!handover)
     {
-        AVPacket *pkt = _parent->getPacketPointer();
-        ADM_assert(pkt);
-        pkt->data = in->data;
-        pkt->size = in->dataLength;
-        pkt->pts = in->demuxerPts;
-
-        if(in->flags & AVI_KEY_FRAME)
-            pkt->flags = AV_PKT_FLAG_KEY;
-        else
-            pkt->flags = 0;
-
-        ret = avcodec_send_packet(_context, pkt);
-
-        av_packet_unref(pkt);
+        // Packets refused with EAGAIN are kept and resubmitted by the parent
+        ret = _parent->sendPacket(in);
 
         if(ret == AVERROR_UNKNOWN)
         {
@@ -311,20 +295,13 @@ bool decoderFFnvDec::uncompress(ADMCompressedImage *in, ADMImage *out)
             alive = false;
             return false;
         }
-        if(ret && ret != AVERROR(EAGAIN))
-        {
-            char er[AV_ERROR_MAX_STRING_SIZE]={0};
-            av_make_error_string(er, AV_ERROR_MAX_STRING_SIZE, ret);
-            ADM_warning("Ignoring error %d submitting packet to decoder (\"%s\")\n",ret,er);
-        }
-        _parent->setSendAgain(ret == AVERROR(EAGAIN));
     }else
     {
         handover=false;
     }
     alive = true;
 
-    ret = avcodec_receive_frame(_context, frame);
+    ret = _parent->receiveFrame(frame);
 
     if(!_parent->decodeErrorHandler(ret))
         return false;

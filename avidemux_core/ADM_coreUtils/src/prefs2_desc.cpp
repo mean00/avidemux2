@@ -73,9 +73,11 @@ extern const ADM_paramList my_prefs_struct_param[]={
  {"reset_encoder_on_video_load",offsetof(my_prefs_struct,reset_encoder_on_video_load),"bool",ADM_param_bool},
  {"pictures.load_in_reverse_order",offsetof(my_prefs_struct,pictures.load_in_reverse_order),"bool",ADM_param_bool},
  {"pictures.fps_type",offsetof(my_prefs_struct,pictures.fps_type),"uint32_t",ADM_param_uint32_t},
- {"hdr.tonemapping",offsetof(my_prefs_struct,hdr.tonemapping),"uint32_t",ADM_param_uint32_t},
- {"hdr.target_luminance",offsetof(my_prefs_struct,hdr.target_luminance),"float",ADM_param_float},
- {"hdr.out_of_gamut_handling",offsetof(my_prefs_struct,hdr.out_of_gamut_handling),"uint32_t",ADM_param_uint32_t},
+ {"hdr.tone_mapping",offsetof(my_prefs_struct,hdr.tone_mapping),"uint32_t",ADM_param_uint32_t},
+ {"hdr.gamut_mapping",offsetof(my_prefs_struct,hdr.gamut_mapping),"uint32_t",ADM_param_uint32_t},
+ {"hdr.target_peak",offsetof(my_prefs_struct,hdr.target_peak),"float",ADM_param_float},
+ {"hdr.peak_detection",offsetof(my_prefs_struct,hdr.peak_detection),"bool",ADM_param_bool},
+ {"hdr.quality",offsetof(my_prefs_struct,hdr.quality),"uint32_t",ADM_param_uint32_t},
  {"indexing.indexing_flags",offsetof(my_prefs_struct,indexing.indexing_flags),"uint32_t",ADM_param_uint32_t},
 {NULL,0,NULL}
 };
