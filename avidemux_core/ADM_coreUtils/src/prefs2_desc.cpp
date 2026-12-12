@@ -18,6 +18,8 @@ extern const ADM_paramList my_prefs_struct_param[]={
  {"features.xvba",offsetof(my_prefs_struct,features.xvba),"bool",ADM_param_bool},
  {"features.libva",offsetof(my_prefs_struct,features.libva),"bool",ADM_param_bool},
  {"features.nvdec",offsetof(my_prefs_struct,features.nvdec),"bool",ADM_param_bool},
+ {"features.vulkan",offsetof(my_prefs_struct,features.vulkan),"bool",ADM_param_bool},
+ {"features.vulkan_device",offsetof(my_prefs_struct,features.vulkan_device),"std::string",ADM_param_stdstring},
  {"features.videotoolbox",offsetof(my_prefs_struct,features.videotoolbox),"bool",ADM_param_bool},
  {"features.enable_opengl",offsetof(my_prefs_struct,features.enable_opengl),"bool",ADM_param_bool},
  {"features.filter_preview_canvas_opengl",offsetof(my_prefs_struct,features.filter_preview_canvas_opengl),"bool",ADM_param_bool},

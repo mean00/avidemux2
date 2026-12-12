@@ -13,6 +13,8 @@
  ***************************************************************************/
 
 #include "ADM_default.h"
+#include <string>
+#include <vector>
 #include "config.h"
 
 #ifdef USE_LIBPOSTPROC
@@ -45,8 +47,13 @@ extern bool libvaProbe(void);
 #ifdef USE_NVENC
 extern bool nvDecProbe(void);
 #endif
+#ifdef USE_VULKAN
+#include "ADM_coreVulkan.h"
+extern bool vulkanProbe(void);
+#endif
 
-#if (defined(USE_DXVA2) || defined(USE_VDPAU) || defined(USE_LIBVA) || defined(USE_NVENC) || defined(USE_VIDEOTOOLBOX))
+#if (defined(USE_DXVA2) || defined(USE_VDPAU) || defined(USE_LIBVA) || defined(USE_NVENC) || defined(USE_VIDEOTOOLBOX) ||    \
+     defined(USE_VULKAN))
 #define HW_ACCELERATED_DECODING
 #endif
 
@@ -123,6 +130,53 @@ uint8_t DIA_Preferences(void)
     bool bnvdec = false;
     //NOT_WAYLAND(nvDecProbe(), nvdecAvailable);
     bool nvdecAvailable = nvDecProbe();
+#endif
+#ifdef USE_VULKAN
+    bool bvulkan = false;
+    bool vulkanAvailable = vulkanProbe(); // works on X11, Wayland and Windows
+    std::string vulkanTip;
+    if (vulkanAvailable)
+        vulkanTip = std::string("GPU: ") + admVulkan::getDeviceName();
+    else
+        vulkanTip = QT_TRANSLATE_NOOP("adm", "No Vulkan device with video decoding was found");
+    // Device choice: "Automatic" + every Vulkan >= 1.3 GPU. Stored by name, applied at the next start.
+    std::vector<admVkDeviceInfo> vkDevices;
+    admVulkan::listDevices(vkDevices);
+    std::string vkDeviceStored;
+    prefs->get(FEATURES_VULKAN_DEVICE, vkDeviceStored);
+    std::vector<std::string> vkDeviceNames; // index = menu value, "" = automatic
+    vkDeviceNames.push_back("");
+    std::vector<diaMenuEntryDynamic *> vkDeviceEntries;
+    vkDeviceEntries.push_back(new diaMenuEntryDynamic(0, QT_TRANSLATE_NOOP("adm", "Automatic"), NULL));
+    uint32_t vkDeviceIndex = 0;
+    for (size_t i = 0; i < vkDevices.size(); i++)
+    {
+        const admVkDeviceInfo &d = vkDevices[i];
+        std::string label = d.name;
+        if (d.videoDecode && d.videoEncode)
+            label += " (video decode + encode)";
+        else if (d.videoDecode)
+            label += " (video decode)";
+        else if (d.videoEncode)
+            label += " (video encode)";
+        else
+            label += " (no Vulkan Video)";
+        if (d.inUse)
+            label += " *";
+        uint32_t v = vkDeviceNames.size();
+        if (vkDeviceStored.size() && vkDeviceStored == d.name)
+            vkDeviceIndex = v;
+        vkDeviceNames.push_back(d.name);
+        vkDeviceEntries.push_back(new diaMenuEntryDynamic(v, label.c_str(), NULL));
+    }
+    if (vkDeviceStored.size() && !vkDeviceIndex)
+    { // stored but not present now (or set by hand as a substring / index): keep it selectable
+        uint32_t v = vkDeviceNames.size();
+        vkDeviceNames.push_back(vkDeviceStored);
+        vkDeviceEntries.push_back(new diaMenuEntryDynamic(v, (vkDeviceStored + " (not found)").c_str(), NULL));
+        vkDeviceIndex = v;
+    }
+    const uint32_t vkDeviceInitial = vkDeviceIndex;
 #endif
 #ifdef USE_VIDEOTOOLBOX
     bool bvideotoolbox = false;
@@ -283,6 +337,10 @@ uint8_t DIA_Preferences(void)
     // nvdec
     if (nvdecAvailable)
         prefs->get(FEATURES_NVDEC, &bnvdec);
+#endif
+#ifdef USE_VULKAN
+    if (vulkanAvailable)
+        prefs->get(FEATURES_VULKAN, &bvulkan);
 #endif
 #ifdef USE_VIDEOTOOLBOX
     // VideoToolbox
@@ -559,6 +617,10 @@ uint8_t DIA_Preferences(void)
                                 ,
                                 {RENDER_SDL3, QT_TRANSLATE_NOOP("adm", "SDL3"), NULL}
 #endif
+#ifdef USE_VULKAN_DISPLAY
+                                ,
+                                {RENDER_VULKAN, QT_TRANSLATE_NOOP("adm", "Vulkan"), NULL}
+#endif
     };
     diaElemMenu menuVideoMode(&render, QT_TRANSLATE_NOOP("adm", "Video _display:"), NB_ITEMS(videoMode), videoMode);
 #ifdef USE_SDL
@@ -823,6 +885,14 @@ uint8_t DIA_Preferences(void)
 #if defined(USE_NVENC)
     diaElemToggle useNvDec(&bnvdec, QT_TRANSLATE_NOOP("adm", "Decode video using NVDEC (NVIDIA)"));
 #endif
+#if defined(USE_VULKAN)
+    diaElemToggle useVulkan(&bvulkan, QT_TRANSLATE_NOOP("adm", "Decode video using Vulkan (any vendor)"),
+                            vulkanTip.c_str());
+    diaElemMenuDynamic menuVulkanDevice(
+        &vkDeviceIndex, QT_TRANSLATE_NOOP("adm", "Vulkan device:"), vkDeviceEntries.size(), vkDeviceEntries.data(),
+        QT_TRANSLATE_NOOP("adm", "GPU used for Vulkan decoding, display and encoding (* = in use). "
+                                 "Restart application to apply changes."));
+#endif
 #if (defined(USE_DXVA2) || defined(USE_VDPAU) || defined(USE_LIBVA))
     diaElemReadOnlyText hwAccelText(
         NULL, QT_TRANSLATE_NOOP("adm", "If you use Hw decoding, it is better to use the matching display driver"),
@@ -850,6 +920,10 @@ uint8_t DIA_Preferences(void)
 #endif
 #if defined(USE_NVENC)
         &useNvDec,
+#endif
+#if defined(USE_VULKAN)
+        &useVulkan,
+        &menuVulkanDevice,
 #endif
         &hwAccelMultiThreadText
 #if (defined(USE_DXVA2) || defined(USE_VDPAU) || defined(USE_LIBVA))
@@ -890,6 +964,10 @@ uint8_t DIA_Preferences(void)
 #ifdef USE_NVENC
     useNvDec.enable(nvdecAvailable);
 #endif
+#endif
+#if defined(USE_VULKAN)
+    useVulkan.enable(vulkanAvailable);
+    menuVulkanDevice.enable(vkDeviceEntries.size() > 1);
 #endif
 
     uint8_t dialogAccepted = 0;
@@ -1023,6 +1101,14 @@ uint8_t DIA_Preferences(void)
         if (bnvdec)
             lavcThreads = 1;
 #endif
+#ifdef USE_VULKAN
+        // Vulkan
+        prefs->set(FEATURES_VULKAN, bvulkan);
+        if (vkDeviceIndex != vkDeviceInitial && vkDeviceIndex < vkDeviceNames.size())
+            prefs->set(FEATURES_VULKAN_DEVICE, vkDeviceNames[vkDeviceIndex]);
+        if (bvulkan)
+            lavcThreads = 1;
+#endif
 #ifdef USE_VIDEOTOOLBOX
         // VideoToolbox
         prefs->set(FEATURES_VIDEOTOOLBOX, bvideotoolbox);
@@ -1075,6 +1161,10 @@ uint8_t DIA_Preferences(void)
 #endif
         dialogAccepted = 1;
     }
+#ifdef USE_VULKAN
+    for (size_t i = 0; i < vkDeviceEntries.size(); i++)
+        delete vkDeviceEntries[i];
+#endif
 #ifdef USE_SDL
     if (sdlMenu)
     {

@@ -68,6 +68,12 @@ IF(USE_NVENC)
   INCLUDE_DIRECTORIES(${ADM_HEADER_DIR}/ADM_coreNvenc)
 ENDIF()
 
+# Vulkan helper (headers are the bundled Khronos ones, installed by the core)
+IF(USE_VULKAN)
+  INCLUDE_DIRECTORIES(${ADM_HEADER_DIR}/ADM_coreVulkan ${VULKAN_INCLUDE_DIR})
+  ADD_DEFINITIONS(-DVK_NO_PROTOTYPES)
+ENDIF()
+
 # # # # # # # # # # # # # # # # # # # # # # # # #####################
 # Add core libs
 # # # # # # # # # # # # # # # # # # # # # # # # #####################
@@ -117,6 +123,7 @@ ADD_LIB_IF(USE_VDPAU ADM_coreVDPAU6)
 ADD_LIB_IF(USE_XVBA ADM_coreXvba6)
 ADD_LIB_IF(USE_LIBVA ADM_coreLibVA6 ADM_coreLibVAEnc6)
 ADD_LIB_IF(USE_NVENC ADM_coreNvenc6)
+ADD_LIB_IF(USE_VULKAN ADM_coreVulkan6)
 
 LIST(APPEND commonLibs1 ADM_libavcodec ADM_libavutil)
 

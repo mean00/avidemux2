@@ -117,6 +117,8 @@ bool ADMImage::copyInfo(ADMImage *src)
     _colorPrim=src->_colorPrim;
     _colorTrc=src->_colorTrc;
     _colorSpace=src->_colorSpace;
+    _srcPixfrmt=src->_srcPixfrmt;
+    _srcColorSpace=src->_srcColorSpace;
     _chromaLoc=src->_chromaLoc;
     _hdrInfo=src->_hdrInfo;
     return 1;

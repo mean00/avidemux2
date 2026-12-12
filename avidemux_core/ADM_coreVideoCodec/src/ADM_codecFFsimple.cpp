@@ -16,6 +16,11 @@
 #include "ADM_codecFFsimple.h"
 #include "DIA_coreToolkit.h"
 #include "ADM_coreCodecMapping.h"
+#ifdef USE_VULKAN
+extern "C" {
+#include "libavutil/hwcontext.h"
+}
+#endif
 
 
 /**
@@ -129,6 +134,17 @@ bool admCoreCodecSupports(ADM_CORE_CODEC_FEATURE feat)
     if(feat==ADM_CORE_CODEC_FEATURE_DXVA2)
     {
         return true;
+    }
+#endif
+#ifdef USE_VULKAN
+    if(feat==ADM_CORE_CODEC_FEATURE_VULKAN)
+    {
+        // The bundled libavutil must have been built with Vulkan support
+        enum AVHWDeviceType t = AV_HWDEVICE_TYPE_NONE;
+        while((t = av_hwdevice_iterate_types(t)) != AV_HWDEVICE_TYPE_NONE)
+            if(t == AV_HWDEVICE_TYPE_VULKAN)
+                return true;
+        return false;
     }
 #endif
     return false;
