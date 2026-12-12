@@ -1,0 +1,73 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "include": [
+    "../../avidemux_core/cmake/CMakePresetsBase.json"
+  ],
+  "configurePresets": [
+    {
+      "name": "qt6",
+      "displayName": "Qt6 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../../buildQt6",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT6": "True"
+      }
+    },
+    {
+      "name": "qt6-debug",
+      "displayName": "Qt6 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../../buildQt6_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT6": "True"
+      }
+    },
+    {
+      "name": "qt5",
+      "displayName": "Qt5 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../../buildQt5",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT5": "True"
+      }
+    },
+    {
+      "name": "qt5-debug",
+      "displayName": "Qt5 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../../buildQt5_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT5": "True"
+      }
+    },
+    {
+      "name": "qt4",
+      "displayName": "Qt4 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../../buildQt4",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT4": "True"
+      }
+    },
+    {
+      "name": "qt4-debug",
+      "displayName": "Qt4 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../../buildQt4_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "ENABLE_QT4": "True"
+      }
+    }
+  ]
+}

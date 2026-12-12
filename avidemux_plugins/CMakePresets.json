@@ -1,0 +1,133 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "include": [
+    "../avidemux_core/cmake/CMakePresetsBase.json"
+  ],
+  "configurePresets": [
+    {
+      "name": "common",
+      "displayName": "Plugins Common Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsCommon",
+      "cacheVariables": {
+        "PLUGIN_UI": "COMMON"
+      }
+    },
+    {
+      "name": "common-debug",
+      "displayName": "Plugins Common Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsCommon_debug",
+      "cacheVariables": {
+        "PLUGIN_UI": "COMMON"
+      }
+    },
+    {
+      "name": "qt6",
+      "displayName": "Plugins Qt6 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsQt6",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT6": "True"
+      }
+    },
+    {
+      "name": "qt6-debug",
+      "displayName": "Plugins Qt6 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsQt6_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT6": "True"
+      }
+    },
+    {
+      "name": "qt5",
+      "displayName": "Plugins Qt5 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsQt5",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT5": "True"
+      }
+    },
+    {
+      "name": "qt5-debug",
+      "displayName": "Plugins Qt5 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsQt5_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT5": "True"
+      }
+    },
+    {
+      "name": "qt4",
+      "displayName": "Plugins Qt4 Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsQt4",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT4": "True"
+      }
+    },
+    {
+      "name": "qt4-debug",
+      "displayName": "Plugins Qt4 Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsQt4_debug",
+      "cacheVariables": {
+        "OpenGL_GL_PREFERENCE": "GLVND",
+        "PLUGIN_UI": "QT4",
+        "ENABLE_QT4": "True"
+      }
+    },
+    {
+      "name": "cli",
+      "displayName": "Plugins CLI Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsCLI",
+      "cacheVariables": {
+        "PLUGIN_UI": "CLI"
+      }
+    },
+    {
+      "name": "cli-debug",
+      "displayName": "Plugins CLI Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsCLI_debug",
+      "cacheVariables": {
+        "PLUGIN_UI": "CLI"
+      }
+    },
+    {
+      "name": "settings",
+      "displayName": "Plugins Settings Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildPluginsSettings",
+      "cacheVariables": {
+        "PLUGIN_UI": "SETTINGS"
+      }
+    },
+    {
+      "name": "settings-debug",
+      "displayName": "Plugins Settings Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildPluginsSettings_debug",
+      "cacheVariables": {
+        "PLUGIN_UI": "SETTINGS"
+      }
+    }
+  ]
+}

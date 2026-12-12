@@ -1,0 +1,37 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "include": [
+    "../../avidemux_core/cmake/CMakePresetsBase.json"
+  ],
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "CLI Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../../buildCli"
+    },
+    {
+      "name": "debug",
+      "displayName": "CLI Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../../buildCli_debug"
+    },
+    {
+      "name": "release-ninja",
+      "displayName": "CLI Release (Ninja)",
+      "inherits": ["adm-base", "adm-ninja"],
+      "binaryDir": "${sourceDir}/../../buildCli"
+    },
+    {
+      "name": "debug-ninja",
+      "displayName": "CLI Debug (Ninja)",
+      "inherits": ["adm-base", "adm-debug", "adm-ninja"],
+      "binaryDir": "${sourceDir}/../../buildCli_debug"
+    }
+  ]
+}

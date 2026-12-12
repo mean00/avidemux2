@@ -1,0 +1,47 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "adm-base",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "cacheVariables": {
+        "CMAKE_INSTALL_PREFIX": "/usr",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "adm-ninja",
+      "hidden": true,
+      "generator": "Ninja"
+    },
+    {
+      "name": "adm-debug",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VERBOSE": "1"
+      }
+    },
+    {
+      "name": "adm-asan",
+      "hidden": true,
+      "cacheVariables": {
+        "ASAN": "True"
+      }
+    },
+    {
+      "name": "adm-clang",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    }
+  ]
+}

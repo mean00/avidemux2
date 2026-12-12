@@ -1,0 +1,37 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "include": [
+    "cmake/CMakePresetsBase.json"
+  ],
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Core Release",
+      "inherits": "adm-base",
+      "binaryDir": "${sourceDir}/../buildCore"
+    },
+    {
+      "name": "debug",
+      "displayName": "Core Debug",
+      "inherits": ["adm-base", "adm-debug"],
+      "binaryDir": "${sourceDir}/../buildCore_debug"
+    },
+    {
+      "name": "release-ninja",
+      "displayName": "Core Release (Ninja)",
+      "inherits": ["adm-base", "adm-ninja"],
+      "binaryDir": "${sourceDir}/../buildCore"
+    },
+    {
+      "name": "debug-ninja",
+      "displayName": "Core Debug (Ninja)",
+      "inherits": ["adm-base", "adm-debug", "adm-ninja"],
+      "binaryDir": "${sourceDir}/../buildCore_debug"
+    }
+  ]
+}
