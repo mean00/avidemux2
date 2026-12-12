@@ -55,29 +55,37 @@
  *                                                                         *
  ***************************************************************************/
 
-#include <cmath>
-#include <cstring>
-#include <cstdlib>
-#include <functional>
-#include <algorithm>
-#include "ADM_default.h"
+#include "ADM_toneMapper.h"
+#include "ADM_colorspace.h"
 #include "ADM_cpuCap.h"
 #include "ADM_cpuSIMD.h"
-#include "ADM_toneMapper.h"
-#include "prefs.h"
+#include "ADM_default.h"
 #include "ADM_image.h"
-#include "ADM_colorspace.h"
+#include "prefs.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
 
 #ifdef ADM_TONEMAPPER_PROFILE // timing of the stages, for development only
 #include <chrono>
-#define TM_PROF_START auto tmProfT0 = std::chrono::steady_clock::now(); auto tmProfT = tmProfT0;
-#define TM_PROF(name) { auto n = std::chrono::steady_clock::now(); printf("  [tm] %-12s %7.1f ms\n", name, std::chrono::duration<double, std::milli>(n - tmProfT).count()); tmProfT = n; }
+#define TM_PROF_START                                                                                                  \
+    auto tmProfT0 = std::chrono::steady_clock::now();                                                                  \
+    auto tmProfT = tmProfT0;
+#define TM_PROF(name)                                                                                                  \
+    {                                                                                                                  \
+        auto n = std::chrono::steady_clock::now();                                                                     \
+        printf("  [tm] %-12s %7.1f ms\n", name, std::chrono::duration<double, std::milli>(n - tmProfT).count());       \
+        tmProfT = n;                                                                                                   \
+    }
 #else
 #define TM_PROF_START
 #define TM_PROF(name)
 #endif
 
-extern "C" {
+extern "C"
+{
 #include "libavutil/avutil.h"
 #include "libavutil/frame.h"
 #include "libavutil/pixdesc.h"
@@ -102,14 +110,15 @@ static bool toneMapperUseSimd(void)
 
 uint32_t ADMToneMapperConfig::method = DEFAULT_TONEMAPPING_HDR;
 uint32_t ADMToneMapperConfig::gamut = DEFAULT_GAMUT_MAPPING_HDR;
-bool     ADMToneMapperConfig::peakDetection = DEFAULT_PEAK_DETECTION_HDR;
-float    ADMToneMapperConfig::peakPercentile = DEFAULT_PEAK_PERCENTILE_HDR;
-float    ADMToneMapperConfig::filmStrength = DEFAULT_FILM_STRENGTH_HDR;
+bool ADMToneMapperConfig::peakDetection = DEFAULT_PEAK_DETECTION_HDR;
+float ADMToneMapperConfig::peakPercentile = DEFAULT_PEAK_PERCENTILE_HDR;
+float ADMToneMapperConfig::filmStrength = DEFAULT_FILM_STRENGTH_HDR;
 uint32_t ADMToneMapperConfig::quality = DEFAULT_QUALITY_HDR;
 
 ADMToneMapperConfig::ADMToneMapperConfig(bool init)
 {
-    if (!init) return;
+    if (!init)
+        return;
 
     if (!prefs->get(HDR_TONE_MAPPING, &method) || method >= ADM_HDR_TONEMAP_NB)
         method = DEFAULT_TONEMAPPING_HDR;
@@ -123,7 +132,8 @@ ADMToneMapperConfig::ADMToneMapperConfig(bool init)
     filmStrength = DEFAULT_FILM_STRENGTH_HDR;
 }
 
-void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gamutMethod, bool * peakDetect, float * percentile, float * film, uint32_t * qual, float * targetLuminance)
+void ADMToneMapperConfig::getConfig(uint32_t *toneMappingMethod, uint32_t *gamutMethod, bool *peakDetect,
+                                    float *percentile, float *film, uint32_t *qual, float *targetLuminance)
 {
     if (toneMappingMethod)
         *toneMappingMethod = method;
@@ -146,7 +156,8 @@ void ADMToneMapperConfig::getConfig(uint32_t * toneMappingMethod, uint32_t * gam
     }
 }
 
-void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile, float film, uint32_t qual)
+void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMethod, bool peakDetect, float percentile,
+                                    float film, uint32_t qual)
 {
     method = (toneMappingMethod < ADM_HDR_TONEMAP_NB) ? toneMappingMethod : (uint32_t)DEFAULT_TONEMAPPING_HDR;
     gamut = (gamutMethod < ADM_HDR_GAMUT_NB) ? gamutMethod : (uint32_t)DEFAULT_GAMUT_MAPPING_HDR;
@@ -163,29 +174,42 @@ void ADMToneMapperConfig::setConfig(uint32_t toneMappingMethod, uint32_t gamutMe
 namespace
 {
 
-const float SDR_WHITE    = 203.0f;  // PL_COLOR_SDR_WHITE
+const float SDR_WHITE = 203.0f;     // PL_COLOR_SDR_WHITE
 const float SDR_CONTRAST = 1000.0f; // PL_COLOR_SDR_CONTRAST
-const float HDR_BLACK    = 1e-6f;   // PL_COLOR_HDR_BLACK
-const float HLG_PEAK     = 1000.0f; // PL_COLOR_HLG_PEAK
-const float HLG_REF      = 1000.0f / SDR_WHITE;
+const float HDR_BLACK = 1e-6f;      // PL_COLOR_HDR_BLACK
+const float HLG_PEAK = 1000.0f;     // PL_COLOR_HLG_PEAK
+const float HLG_REF = 1000.0f / SDR_WHITE;
 
-const float PQ_M1 = 2610./4096 * 1./4,
-            PQ_M2 = 2523./4096 * 128,
-            PQ_C1 = 3424./4096,
-            PQ_C2 = 2413./4096 * 32,
-            PQ_C3 = 2392./4096 * 32;
+const float PQ_M1 = 2610. / 4096 * 1. / 4, PQ_M2 = 2523. / 4096 * 128, PQ_C1 = 3424. / 4096, PQ_C2 = 2413. / 4096 * 32,
+            PQ_C3 = 2392. / 4096 * 32;
 
-const float HLG_A = 0.17883277f,
-            HLG_B = 0.28466892f,
-            HLG_C = 0.55991073f;
+const float HLG_A = 0.17883277f, HLG_B = 0.28466892f, HLG_C = 0.55991073f;
 
 // fminf/fmaxf are library calls unless NaN handling is disabled, these compile to minss/maxss
-inline float fmax2(float a, float b) { return a > b ? a : b; }
-inline float fmin2(float a, float b) { return a < b ? a : b; }
-inline float clampf(float x, float lo, float hi) { return fmin2(fmax2(x, lo), hi); }
-inline float mixf(float a, float b, float t) { return a + (b - a) * t; }
-inline float max3f(float a, float b, float c) { return fmax2(a, fmax2(b, c)); }
-inline float min3f(float a, float b, float c) { return fmin2(a, fmin2(b, c)); }
+inline float fmax2(float a, float b)
+{
+    return a > b ? a : b;
+}
+inline float fmin2(float a, float b)
+{
+    return a < b ? a : b;
+}
+inline float clampf(float x, float lo, float hi)
+{
+    return fmin2(fmax2(x, lo), hi);
+}
+inline float mixf(float a, float b, float t)
+{
+    return a + (b - a) * t;
+}
+inline float max3f(float a, float b, float c)
+{
+    return fmax2(a, fmax2(b, c));
+}
+inline float min3f(float a, float b, float c)
+{
+    return fmin2(a, fmin2(b, c));
+}
 
 inline float smoothstepf(float edge0, float edge1, float x)
 {
@@ -221,10 +245,14 @@ inline float hlg_oetf_inv(float x)
 // Tabulated with linear interpolation; inputs outside of the table use the exact
 // function. Errors are around 1e-6 (relative), far below the 8 bit output step.
 //------------------------------------------------------------------------------
-enum { FAST_LUT_BITS = 12, FAST_LUT_SIZE = 1 << FAST_LUT_BITS };
-float fastPqEotfLut[FAST_LUT_SIZE + 2];   // x: PQ [0,1]
-float fastPqInvLut[FAST_LUT_SIZE + 2];    // index: x^(1/4), x linear [0,1]
-float fastPow24Lut[FAST_LUT_SIZE + 2];    // index: x^(1/4), value x^(1/2.4)
+enum
+{
+    FAST_LUT_BITS = 12,
+    FAST_LUT_SIZE = 1 << FAST_LUT_BITS
+};
+float fastPqEotfLut[FAST_LUT_SIZE + 2]; // x: PQ [0,1]
+float fastPqInvLut[FAST_LUT_SIZE + 2];  // index: x^(1/4), x linear [0,1]
+float fastPow24Lut[FAST_LUT_SIZE + 2];  // index: x^(1/4), value x^(1/2.4)
 
 void initFastLuts(void)
 {
@@ -259,14 +287,21 @@ inline float fast_pq_eotf(float x)
 /// linear (10000 nits = 1) -> PQ
 inline float fast_pq_eotf_inv(float x)
 {
-    if (x <= 0.0f) return fastPqInvLut[0];
-    if (x > 1.0f) return pq_eotf_inv(x);
+    if (x <= 0.0f)
+        return fastPqInvLut[0];
+    if (x > 1.0f)
+        return pq_eotf_inv(x);
     return lutLerp(fastPqInvLut, sqrtf(sqrtf(x)));
 }
 
 /// linear (10000 nits = 1) -> PQ, for x in [0,1], table indexed by the float bits
 /// (8 mantissa bits per octave, 2^-32 .. 1), no sqrt: used by the peak detection
-enum { LOGPQ_MANT_BITS = 8, LOGPQ_OCTAVES = 32, LOGPQ_SIZE = (LOGPQ_OCTAVES << LOGPQ_MANT_BITS) + 1 };
+enum
+{
+    LOGPQ_MANT_BITS = 8,
+    LOGPQ_OCTAVES = 32,
+    LOGPQ_SIZE = (LOGPQ_OCTAVES << LOGPQ_MANT_BITS) + 1
+};
 float fastPqInvLogLut[LOGPQ_SIZE + 1];
 
 void initLogPqLut(void)
@@ -275,7 +310,8 @@ void initLogPqLut(void)
     {
         int oct = i >> LOGPQ_MANT_BITS, mant = i & ((1 << LOGPQ_MANT_BITS) - 1);
         double x = ldexp(1.0 + mant / (double)(1 << LOGPQ_MANT_BITS), oct - LOGPQ_OCTAVES);
-        if (x > 1.0) x = 1.0;
+        if (x > 1.0)
+            x = 1.0;
         double q = pow(x, (double)PQ_M1);
         q = (PQ_C1 + PQ_C2 * q) / (1.0 + PQ_C3 * q);
         fastPqInvLogLut[i] = (float)pow(q, (double)PQ_M2);
@@ -289,7 +325,10 @@ inline float fast_pq_eotf_inv_log(float x)
         return x > 0.0f ? fastPqInvLogLut[0] : fastPqInvLut[0];
     if (x >= 1.0f)
         return fastPqInvLogLut[LOGPQ_SIZE - 1];
-    union { float f; uint32_t u; } v;
+    union {
+        float f;
+        uint32_t u;
+    } v;
     v.f = x;
     // exponent and top mantissa bits form the index, the remaining mantissa bits the fraction
     const int shift = 23 - LOGPQ_MANT_BITS;
@@ -306,7 +345,13 @@ inline float fast_pow_inv24(float x)
     return x < 0.0f ? -r : r;
 }
 
-enum Scaling { SCALE_NORM = 0, SCALE_SQRT, SCALE_NITS, SCALE_PQ };
+enum Scaling
+{
+    SCALE_NORM = 0,
+    SCALE_SQRT,
+    SCALE_NITS,
+    SCALE_PQ
+};
 
 float hdr_rescale(Scaling from, Scaling to, float x)
 {
@@ -317,31 +362,34 @@ float hdr_rescale(Scaling from, Scaling to, float x)
     x = fmax2(x, 0.0f);
     switch (from)
     {
-        case SCALE_PQ:
-            x = powf(fmin2(x, 1.0f), 1.0f / PQ_M2);
-            x = fmax2(x - PQ_C1, 0.0f) / (PQ_C2 - PQ_C3 * x);
-            x = powf(x, 1.0f / PQ_M1);
-            x *= 10000.0f;
-            // fall through
-        case SCALE_NITS:
-            x /= SDR_WHITE;
-            // fall through
-        case SCALE_NORM:
-            break;
-        case SCALE_SQRT:
-            x *= x;
-            break;
+    case SCALE_PQ:
+        x = powf(fmin2(x, 1.0f), 1.0f / PQ_M2);
+        x = fmax2(x - PQ_C1, 0.0f) / (PQ_C2 - PQ_C3 * x);
+        x = powf(x, 1.0f / PQ_M1);
+        x *= 10000.0f;
+        // fall through
+    case SCALE_NITS:
+        x /= SDR_WHITE;
+        // fall through
+    case SCALE_NORM:
+        break;
+    case SCALE_SQRT:
+        x *= x;
+        break;
     }
     switch (to)
     {
-        case SCALE_NORM: return x;
-        case SCALE_SQRT: return sqrtf(x);
-        case SCALE_NITS: return x * SDR_WHITE;
-        case SCALE_PQ:
-            x *= SDR_WHITE / 10000.0f;
-            x = powf(x, PQ_M1);
-            x = (PQ_C1 + PQ_C2 * x) / (1.0f + PQ_C3 * x);
-            return powf(x, PQ_M2);
+    case SCALE_NORM:
+        return x;
+    case SCALE_SQRT:
+        return sqrtf(x);
+    case SCALE_NITS:
+        return x * SDR_WHITE;
+    case SCALE_PQ:
+        x *= SDR_WHITE / 10000.0f;
+        x = powf(x, PQ_M1);
+        x = (PQ_C1 + PQ_C2 * x) / (1.0f + PQ_C3 * x);
+        return powf(x, PQ_M2);
     }
     return x;
 }
@@ -369,7 +417,7 @@ struct Mat3
     }
 };
 
-const Mat3 MAT3_IDENTITY = {{{1,0,0},{0,1,0},{0,0,1}}};
+const Mat3 MAT3_IDENTITY = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
 Mat3 mat3_mul(const Mat3 &a, const Mat3 &b) // a * b
 {
@@ -382,26 +430,25 @@ Mat3 mat3_mul(const Mat3 &a, const Mat3 &b) // a * b
 
 Mat3 mat3_invert(const Mat3 &a)
 {
-    double m00 = a.m[0][0], m01 = a.m[0][1], m02 = a.m[0][2],
-           m10 = a.m[1][0], m11 = a.m[1][1], m12 = a.m[1][2],
+    double m00 = a.m[0][0], m01 = a.m[0][1], m02 = a.m[0][2], m10 = a.m[1][0], m11 = a.m[1][1], m12 = a.m[1][2],
            m20 = a.m[2][0], m21 = a.m[2][1], m22 = a.m[2][2];
-    double a00 =  (m11 * m22 - m21 * m12);
+    double a00 = (m11 * m22 - m21 * m12);
     double a01 = -(m01 * m22 - m21 * m02);
-    double a02 =  (m01 * m12 - m11 * m02);
+    double a02 = (m01 * m12 - m11 * m02);
     double a10 = -(m10 * m22 - m20 * m12);
-    double a11 =  (m00 * m22 - m20 * m02);
+    double a11 = (m00 * m22 - m20 * m02);
     double a12 = -(m00 * m12 - m10 * m02);
-    double a20 =  (m10 * m21 - m20 * m11);
+    double a20 = (m10 * m21 - m20 * m11);
     double a21 = -(m00 * m21 - m20 * m01);
-    double a22 =  (m00 * m11 - m10 * m01);
+    double a22 = (m00 * m11 - m10 * m01);
     double det = m00 * a00 + m10 * a01 + m20 * a02;
     if (det == 0.0)
         return MAT3_IDENTITY;
     det = 1.0 / det;
     Mat3 r = {{
-        { (float)(det * a00), (float)(det * a01), (float)(det * a02) },
-        { (float)(det * a10), (float)(det * a11), (float)(det * a12) },
-        { (float)(det * a20), (float)(det * a21), (float)(det * a22) },
+        {(float)(det * a00), (float)(det * a01), (float)(det * a02)},
+        {(float)(det * a10), (float)(det * a11), (float)(det * a12)},
+        {(float)(det * a20), (float)(det * a21), (float)(det * a22)},
     }};
     return r;
 }
@@ -420,30 +467,39 @@ struct Primaries
 };
 
 const CieXY CIE_D65 = {0.3127f, 0.3290f};
-const CieXY CIE_C   = {0.3100f, 0.3160f};
-const CieXY CIE_E   = {1.0f/3.0f, 1.0f/3.0f};
+const CieXY CIE_C = {0.3100f, 0.3160f};
+const CieXY CIE_E = {1.0f / 3.0f, 1.0f / 3.0f};
 const CieXY CIE_DCI = {0.3140f, 0.3510f};
 
-const Primaries PRIM_BT709   = {{0.640f, 0.330f}, {0.300f, 0.600f}, {0.150f, 0.060f}, CIE_D65};
-const Primaries PRIM_BT2020  = {{0.708f, 0.292f}, {0.170f, 0.797f}, {0.131f, 0.046f}, CIE_D65};
-const Primaries PRIM_BT470M  = {{0.670f, 0.330f}, {0.210f, 0.710f}, {0.140f, 0.080f}, CIE_C};
+const Primaries PRIM_BT709 = {{0.640f, 0.330f}, {0.300f, 0.600f}, {0.150f, 0.060f}, CIE_D65};
+const Primaries PRIM_BT2020 = {{0.708f, 0.292f}, {0.170f, 0.797f}, {0.131f, 0.046f}, CIE_D65};
+const Primaries PRIM_BT470M = {{0.670f, 0.330f}, {0.210f, 0.710f}, {0.140f, 0.080f}, CIE_C};
 const Primaries PRIM_BT601_525 = {{0.630f, 0.340f}, {0.310f, 0.595f}, {0.155f, 0.070f}, CIE_D65};
 const Primaries PRIM_BT601_625 = {{0.640f, 0.330f}, {0.290f, 0.600f}, {0.150f, 0.060f}, CIE_D65};
-const Primaries PRIM_FILM_C  = {{0.681f, 0.319f}, {0.243f, 0.692f}, {0.145f, 0.049f}, CIE_C};
+const Primaries PRIM_FILM_C = {{0.681f, 0.319f}, {0.243f, 0.692f}, {0.145f, 0.049f}, CIE_C};
 const Primaries PRIM_CIE1931 = {{0.7347f, 0.2653f}, {0.2738f, 0.7174f}, {0.1666f, 0.0089f}, CIE_E};
-const Primaries PRIM_DCI_P3  = {{0.680f, 0.320f}, {0.265f, 0.690f}, {0.150f, 0.060f}, CIE_DCI};
+const Primaries PRIM_DCI_P3 = {{0.680f, 0.320f}, {0.265f, 0.690f}, {0.150f, 0.060f}, CIE_DCI};
 const Primaries PRIM_DISPLAY_P3 = {{0.680f, 0.320f}, {0.265f, 0.690f}, {0.150f, 0.060f}, CIE_D65};
 const Primaries PRIM_EBU3213 = {{0.630f, 0.340f}, {0.295f, 0.605f}, {0.155f, 0.077f}, CIE_D65};
 
-inline float cie_X(CieXY c) { return c.x / c.y; }
-inline float cie_Z(CieXY c) { return (1 - c.x - c.y) / c.y; }
+inline float cie_X(CieXY c)
+{
+    return c.x / c.y;
+}
+inline float cie_Z(CieXY c)
+{
+    return (1 - c.x - c.y) / c.y;
+}
 
-bool cie_xy_equal(CieXY a, CieXY b) { return a.x == b.x && a.y == b.y; }
+bool cie_xy_equal(CieXY a, CieXY b)
+{
+    return a.x == b.x && a.y == b.y;
+}
 
 bool primaries_equal(const Primaries &a, const Primaries &b)
 {
-    return cie_xy_equal(a.red, b.red) && cie_xy_equal(a.green, b.green) &&
-           cie_xy_equal(a.blue, b.blue) && cie_xy_equal(a.white, b.white);
+    return cie_xy_equal(a.red, b.red) && cie_xy_equal(a.green, b.green) && cie_xy_equal(a.blue, b.blue) &&
+           cie_xy_equal(a.white, b.white);
 }
 
 float test_point_line(CieXY p, CieXY a, CieXY b)
@@ -453,11 +509,9 @@ float test_point_line(CieXY p, CieXY a, CieXY b)
 
 bool test_point_gamut(CieXY point, const Primaries &prim)
 {
-    float d1 = test_point_line(point, prim.red, prim.green),
-          d2 = test_point_line(point, prim.green, prim.blue),
+    float d1 = test_point_line(point, prim.red, prim.green), d2 = test_point_line(point, prim.green, prim.blue),
           d3 = test_point_line(point, prim.blue, prim.red);
-    bool has_neg = d1 < -1e-6f || d2 < -1e-6f || d3 < -1e-6f,
-         has_pos = d1 >  1e-6f || d2 >  1e-6f || d3 >  1e-6f;
+    bool has_neg = d1 < -1e-6f || d2 < -1e-6f || d3 < -1e-6f, has_pos = d1 > 1e-6f || d2 > 1e-6f || d3 > 1e-6f;
     return !(has_neg && has_pos);
 }
 
@@ -468,11 +522,10 @@ bool primaries_superset(const Primaries &a, const Primaries &b)
 
 bool primaries_valid(const Primaries &prim)
 {
-    float d1 = test_point_line(prim.white, prim.red,   prim.green),
+    float d1 = test_point_line(prim.white, prim.red, prim.green),
           d2 = test_point_line(prim.white, prim.green, prim.blue),
-          d3 = test_point_line(prim.white, prim.blue,  prim.red);
-    return (d1 >  1e-6f && d2 >  1e-6f && d3 >  1e-6f) ||
-           (d1 < -1e-6f && d2 < -1e-6f && d3 < -1e-6f);
+          d3 = test_point_line(prim.white, prim.blue, prim.red);
+    return (d1 > 1e-6f && d2 > 1e-6f && d3 > 1e-6f) || (d1 < -1e-6f && d2 < -1e-6f && d3 < -1e-6f);
 }
 
 inline float xy_dist2(CieXY a, CieXY b)
@@ -483,9 +536,9 @@ inline float xy_dist2(CieXY a, CieXY b)
 
 bool primaries_compatible(const Primaries &a, const Primaries &b)
 {
-    float RR = xy_dist2(a.red, b.red),   RG = xy_dist2(a.red, b.green),   RB = xy_dist2(a.red, b.blue);
+    float RR = xy_dist2(a.red, b.red), RG = xy_dist2(a.red, b.green), RB = xy_dist2(a.red, b.blue);
     float GR = xy_dist2(a.green, b.red), GG = xy_dist2(a.green, b.green), GB = xy_dist2(a.green, b.blue);
-    float BR = xy_dist2(a.blue, b.red),  BG = xy_dist2(a.blue, b.green),  BB = xy_dist2(a.blue, b.blue);
+    float BR = xy_dist2(a.blue, b.red), BG = xy_dist2(a.blue, b.green), BB = xy_dist2(a.blue, b.blue);
     return RR < RG && RR < RB && GG < GR && GG < GB && BB < BR && BB < BG;
 }
 
@@ -516,9 +569,9 @@ CieXY clip_point(CieXY x, CieXY y, CieXY z, CieXY a, CieXY b, CieXY c)
 Primaries primaries_clip(const Primaries &src, const Primaries &dst)
 {
     Primaries r;
-    r.red   = clip_point(src.green, src.red, src.blue, dst.green, dst.red, dst.blue);
+    r.red = clip_point(src.green, src.red, src.blue, dst.green, dst.red, dst.blue);
     r.green = clip_point(src.blue, src.green, src.red, dst.blue, dst.green, dst.red);
-    r.blue  = clip_point(src.red, src.blue, src.green, dst.red, dst.blue, dst.green);
+    r.blue = clip_point(src.red, src.blue, src.green, dst.red, dst.blue, dst.green);
     r.white = src.white;
     return r;
 }
@@ -527,10 +580,14 @@ Mat3 get_rgb2xyz(const Primaries &prim)
 {
     Mat3 out;
     float S[3], X[4], Z[4];
-    X[0] = cie_X(prim.red);   Z[0] = cie_Z(prim.red);
-    X[1] = cie_X(prim.green); Z[1] = cie_Z(prim.green);
-    X[2] = cie_X(prim.blue);  Z[2] = cie_Z(prim.blue);
-    X[3] = cie_X(prim.white); Z[3] = cie_Z(prim.white);
+    X[0] = cie_X(prim.red);
+    Z[0] = cie_Z(prim.red);
+    X[1] = cie_X(prim.green);
+    Z[1] = cie_Z(prim.green);
+    X[2] = cie_X(prim.blue);
+    Z[2] = cie_Z(prim.blue);
+    X[3] = cie_X(prim.white);
+    Z[3] = cie_Z(prim.white);
     for (int i = 0; i < 3; i++)
     {
         out.m[0][i] = X[i];
@@ -550,9 +607,9 @@ Mat3 get_rgb2xyz(const Primaries &prim)
 }
 
 const Mat3 M_CAT16 = {{
-    {  0.401288, 0.650173, -0.051461 },
-    { -0.250268, 1.204414,  0.045854 },
-    { -0.002079, 0.048952,  0.953127 },
+    {0.401288, 0.650173, -0.051461},
+    {-0.250268, 1.204414, 0.045854},
+    {-0.002079, 0.048952, 0.953127},
 }};
 
 // mat := mat * CA(src -> dest), von Kries with the CAT16 matrix
@@ -566,7 +623,7 @@ void apply_chromatic_adaptation(CieXY src, CieXY dest, Mat3 &mat)
         C[i][0] = M_CAT16.m[i][0] * cie_X(src) + M_CAT16.m[i][1] * 1 + M_CAT16.m[i][2] * cie_Z(src);
         C[i][1] = M_CAT16.m[i][0] * cie_X(dest) + M_CAT16.m[i][1] * 1 + M_CAT16.m[i][2] * cie_Z(dest);
     }
-    Mat3 tmp = {{{0,0,0},{0,0,0},{0,0,0}}};
+    Mat3 tmp = {{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}};
     for (int i = 0; i < 3; i++)
         tmp.m[i][i] = C[i][1] / C[i][0];
     tmp = mat3_mul(tmp, M_CAT16);
@@ -595,15 +652,15 @@ Mat3 get_adaptation_matrix(CieXY src, CieXY dst)
 Mat3 ipt_rgb2lms(const Primaries &prim)
 {
     const Mat3 hpe = {{
-        {  0.40024, 0.70760, -0.08081 },
-        { -0.22630, 1.16532,  0.04570 },
-        {  0.00000, 0.00000,  0.91822 },
+        {0.40024, 0.70760, -0.08081},
+        {-0.22630, 1.16532, 0.04570},
+        {0.00000, 0.00000, 0.91822},
     }};
     const float c = 0.04f;
     Mat3 m = {{
-        { 1 - 2*c,       c,       c },
-        {       c, 1 - 2*c,       c },
-        {       c,       c, 1 - 2*c },
+        {1 - 2 * c, c, c},
+        {c, 1 - 2 * c, c},
+        {c, c, 1 - 2 * c},
     }};
     m = mat3_mul(m, hpe);
     apply_chromatic_adaptation(prim.white, CIE_D65, m);
@@ -616,15 +673,15 @@ Mat3 ipt_lms2rgb(const Primaries &prim)
 }
 
 const float LMS2IPT[3][3] = {
-    { 0.4000f,  0.4000f,  0.2000f },
-    { 4.4550f, -4.8510f,  0.3960f },
-    { 0.8056f,  0.3572f, -1.1628f },
+    {0.4000f, 0.4000f, 0.2000f},
+    {4.4550f, -4.8510f, 0.3960f},
+    {0.8056f, 0.3572f, -1.1628f},
 };
 
 const float IPT2LMS[3][3] = {
-    { 1.0f,  0.097568930514613919f,  0.2052264331645916f  },
-    { 1.0f, -0.11387648547314712f,   0.13321715836999806f },
-    { 1.0f,  0.032615109917066409f, -0.67688718306917931f },
+    {1.0f, 0.097568930514613919f, 0.2052264331645916f},
+    {1.0f, -0.11387648547314712f, 0.13321715836999806f},
+    {1.0f, 0.032615109917066409f, -0.67688718306917931f},
 };
 
 void luma_coeffs(const Primaries &prim, float out[3])
@@ -637,24 +694,29 @@ void luma_coeffs(const Primaries &prim, float out[3])
 //------------------------------------------------------------------------------
 // Color spaces and HDR metadata (pl_color_space, pl_hdr_metadata)
 //------------------------------------------------------------------------------
-enum Transfer { TRC_BT1886 = 0, TRC_PQ, TRC_HLG };
+enum Transfer
+{
+    TRC_BT1886 = 0,
+    TRC_PQ,
+    TRC_HLG
+};
 
 struct Ootf
 {
     float target_luma;
     float knee_x, knee_y;
     float anchors[15];
-    int   num_anchors;
+    int num_anchors;
 };
 
 struct HdrMetadata
 {
-    Primaries prim;         // mastering display, all zero if unknown
+    Primaries prim;           // mastering display, all zero if unknown
     float min_luma, max_luma; // nits
     float max_cll, max_fall;  // nits
-    float scene_max[3];     // nits, HDR10+ MaxSCL
-    float scene_avg;        // nits, HDR10+ average maxRGB
-    Ootf  ootf;             // HDR10+ Bezier curve
+    float scene_max[3];       // nits, HDR10+ MaxSCL
+    float scene_avg;          // nits, HDR10+ average maxRGB
+    Ootf ootf;                // HDR10+ Bezier curve
     float max_pq_y, avg_pq_y; // PQ, CIE Y style dynamic metadata
 };
 
@@ -665,9 +727,19 @@ struct ColorSpace
     HdrMetadata hdr;
 };
 
-enum MetadataType { META_ANY = 0, META_NONE, META_HDR10, META_HDR10PLUS, META_CIE_Y };
+enum MetadataType
+{
+    META_ANY = 0,
+    META_NONE,
+    META_HDR10,
+    META_HDR10PLUS,
+    META_CIE_Y
+};
 
-inline bool transfer_is_hdr(Transfer t) { return t == TRC_PQ || t == TRC_HLG; }
+inline bool transfer_is_hdr(Transfer t)
+{
+    return t == TRC_PQ || t == TRC_HLG;
+}
 
 bool metadata_contains(const HdrMetadata &d, MetadataType type)
 {
@@ -676,11 +748,16 @@ bool metadata_contains(const HdrMetadata &d, MetadataType type)
     bool has_cie_y = d.max_pq_y && d.avg_pq_y;
     switch (type)
     {
-        case META_NONE:      return true;
-        case META_ANY:       return has_hdr10 || has_hdr10plus || has_cie_y;
-        case META_HDR10:     return has_hdr10;
-        case META_HDR10PLUS: return has_hdr10plus;
-        case META_CIE_Y:     return has_cie_y;
+    case META_NONE:
+        return true;
+    case META_ANY:
+        return has_hdr10 || has_hdr10plus || has_cie_y;
+    case META_HDR10:
+        return has_hdr10;
+    case META_HDR10PLUS:
+        return has_hdr10plus;
+    case META_CIE_Y:
+        return has_cie_y;
     }
     return false;
 }
@@ -698,16 +775,15 @@ void luma_from_maxrgb(const ColorSpace &csp, Scaling scaling, float *out_max, fl
     Primaries prim = primaries_valid(csp.hdr.prim) ? csp.hdr.prim : csp.primaries;
     float coeffs[3];
     luma_coeffs(prim, coeffs);
-    const float max_luma = coeffs[0] * csp.hdr.scene_max[0] +
-                           coeffs[1] * csp.hdr.scene_max[1] +
-                           coeffs[2] * csp.hdr.scene_max[2];
+    const float max_luma =
+        coeffs[0] * csp.hdr.scene_max[0] + coeffs[1] * csp.hdr.scene_max[1] + coeffs[2] * csp.hdr.scene_max[2];
     const float coef = max_luma / maxscl;
     *out_max = hdr_rescale(SCALE_NITS, scaling, max_luma);
     *out_avg = hdr_rescale(SCALE_NITS, scaling, coef * csp.hdr.scene_avg);
 }
 
-void nominal_luma(const ColorSpace &csp, MetadataType metadata, Scaling scaling,
-                  float *out_min, float *out_max, float *out_avg)
+void nominal_luma(const ColorSpace &csp, MetadataType metadata, Scaling scaling, float *out_min, float *out_max,
+                  float *out_avg)
 {
     float min_luma = 0, max_luma = 0, avg_luma = 0;
     if (metadata != META_NONE)
@@ -746,7 +822,8 @@ void nominal_luma(const ColorSpace &csp, MetadataType metadata, Scaling scaling,
         if (transfer_is_hdr(csp.transfer))
         {
             min_luma = hdr_min;
-        } else
+        }
+        else
         {
             const float peak = hdr_rescale(scaling, SCALE_NITS, max_luma);
             min_luma = hdr_rescale(SCALE_NITS, scaling, peak / SDR_CONTRAST);
@@ -754,9 +831,12 @@ void nominal_luma(const ColorSpace &csp, MetadataType metadata, Scaling scaling,
     }
     if (avg_luma)
         avg_luma = clampf(avg_luma, min_luma, max_luma);
-    if (out_min) *out_min = min_luma;
-    if (out_max) *out_max = max_luma;
-    if (out_avg) *out_avg = avg_luma;
+    if (out_min)
+        *out_min = min_luma;
+    if (out_max)
+        *out_max = max_luma;
+    if (out_avg)
+        *out_avg = avg_luma;
 }
 
 void color_space_infer(ColorSpace &csp)
@@ -780,18 +860,14 @@ struct ToneConstants
     float reinhard_contrast, linear_knee, exposure;
 };
 
-const ToneConstants TONE_CONSTANTS_DEFAULT = {
-    0.3f, 0.1f, 0.8f, 0.4f, 1.0f,
-    1.5f, 0.2f, 0.5f, 0.15f,
-    0.5f, 0.3f, 1.0f
-};
+const ToneConstants TONE_CONSTANTS_DEFAULT = {0.3f, 0.1f, 0.8f, 0.4f, 1.0f, 1.5f, 0.2f, 0.5f, 0.15f, 0.5f, 0.3f, 1.0f};
 
 struct ToneParams;
 typedef void (*ToneMapFn)(float *lut, int n, const ToneParams &p);
 
 struct ToneFunction
 {
-    Scaling   scaling;
+    Scaling scaling;
     ToneMapFn map;
     ToneMapFn map_inverse; // NULL if the curve can not expand
 };
@@ -806,31 +882,42 @@ struct ToneParams
     Ootf ootf;
 };
 
-inline float rescale_in(float x, const ToneParams &p)  { return (x - p.input_min) / (p.input_max - p.input_min); }
-inline float rescale(float x, const ToneParams &p)     { return (x - p.input_min) / (p.output_max - p.output_min); }
-inline float rescale_out(float x, const ToneParams &p) { return x * (p.output_max - p.output_min) + p.output_min; }
+inline float rescale_in(float x, const ToneParams &p)
+{
+    return (x - p.input_min) / (p.input_max - p.input_min);
+}
+inline float rescale(float x, const ToneParams &p)
+{
+    return (x - p.input_min) / (p.output_max - p.output_min);
+}
+inline float rescale_out(float x, const ToneParams &p)
+{
+    return x * (p.output_max - p.output_min) + p.output_min;
+}
 
 inline float bt1886_eotf(float x, float min, float max)
 {
-    const float lb = powf(min, 1/2.4f);
-    const float lw = powf(max, 1/2.4f);
+    const float lb = powf(min, 1 / 2.4f);
+    const float lw = powf(max, 1 / 2.4f);
     return powf((lw - lb) * x + lb, 2.4f);
 }
 
 inline float bt1886_oetf(float x, float min, float max)
 {
-    const float lb = powf(min, 1/2.4f);
-    const float lw = powf(max, 1/2.4f);
-    return (powf(x, 1/2.4f) - lb) / (lw - lb);
+    const float lb = powf(min, 1 / 2.4f);
+    const float lw = powf(max, 1 / 2.4f);
+    return (powf(x, 1 / 2.4f) - lb) / (lw - lb);
 }
 
-void tm_noop(float *, int, const ToneParams &) {}
+void tm_noop(float *, int, const ToneParams &)
+{
+}
 
 void st2094_pick_knee(float *out_src_knee, float *out_dst_knee, const ToneParams &p)
 {
-    const float src_min = hdr_rescale(p.input_scaling,  SCALE_PQ, p.input_min);
-    const float src_max = hdr_rescale(p.input_scaling,  SCALE_PQ, p.input_max);
-    const float src_avg = hdr_rescale(p.input_scaling,  SCALE_PQ, p.input_avg);
+    const float src_min = hdr_rescale(p.input_scaling, SCALE_PQ, p.input_min);
+    const float src_max = hdr_rescale(p.input_scaling, SCALE_PQ, p.input_max);
+    const float src_avg = hdr_rescale(p.input_scaling, SCALE_PQ, p.input_avg);
     const float dst_min = hdr_rescale(p.output_scaling, SCALE_PQ, p.output_min);
     const float dst_max = hdr_rescale(p.output_scaling, SCALE_PQ, p.output_max);
 
@@ -860,22 +947,22 @@ void st2094_pick_knee(float *out_src_knee, float *out_dst_knee, const ToneParams
 
 const uint16_t BINOM[17][17] = {
     {1},
-    {1,1},
-    {1,2,1},
-    {1,3,3,1},
-    {1,4,6,4,1},
-    {1,5,10,10,5,1},
-    {1,6,15,20,15,6,1},
-    {1,7,21,35,35,21,7,1},
-    {1,8,28,56,70,56,28,8,1},
-    {1,9,36,84,126,126,84,36,9,1},
-    {1,10,45,120,210,252,210,120,45,10,1},
-    {1,11,55,165,330,462,462,330,165,55,11,1},
-    {1,12,66,220,495,792,924,792,495,220,66,12,1},
-    {1,13,78,286,715,1287,1716,1716,1287,715,286,78,13,1},
-    {1,14,91,364,1001,2002,3003,3432,3003,2002,1001,364,91,14,1},
-    {1,15,105,455,1365,3003,5005,6435,6435,5005,3003,1365,455,105,15,1},
-    {1,16,120,560,1820,4368,8008,11440,12870,11440,8008,4368,1820,560,120,16,1},
+    {1, 1},
+    {1, 2, 1},
+    {1, 3, 3, 1},
+    {1, 4, 6, 4, 1},
+    {1, 5, 10, 10, 5, 1},
+    {1, 6, 15, 20, 15, 6, 1},
+    {1, 7, 21, 35, 35, 21, 7, 1},
+    {1, 8, 28, 56, 70, 56, 28, 8, 1},
+    {1, 9, 36, 84, 126, 126, 84, 36, 9, 1},
+    {1, 10, 45, 120, 210, 252, 210, 120, 45, 10, 1},
+    {1, 11, 55, 165, 330, 462, 462, 330, 165, 55, 11, 1},
+    {1, 12, 66, 220, 495, 792, 924, 792, 495, 220, 66, 12, 1},
+    {1, 13, 78, 286, 715, 1287, 1716, 1716, 1287, 715, 286, 78, 13, 1},
+    {1, 14, 91, 364, 1001, 2002, 3003, 3432, 3003, 2002, 1001, 364, 91, 14, 1},
+    {1, 15, 105, 455, 1365, 3003, 5005, 6435, 6435, 5005, 3003, 1365, 455, 105, 15, 1},
+    {1, 16, 120, 560, 1820, 4368, 8008, 11440, 12870, 11440, 8008, 4368, 1820, 560, 120, 16, 1},
 };
 
 inline float st2094_intercept(int N, float Kx, float Ky)
@@ -901,7 +988,8 @@ void tm_st2094_40(float *lut, int n, const ToneParams &p)
         memcpy(P + 1, p.ootf.anchors, (N - 1) * sizeof(*P));
         P[0] = 0.0f;
         P[N] = 1.0f;
-    } else
+    }
+    else
     {
         float src_knee, dst_knee;
         st2094_pick_knee(&src_knee, &dst_knee, p);
@@ -909,8 +997,10 @@ void tm_st2094_40(float *lut, int n, const ToneParams &p)
         Ky = dst_knee / p.output_max;
         const float slope = Ky / Kx * (1 - Kx) / (1 - Ky);
         N = (int)ceilf(slope);
-        if (N < 2) N = 2;
-        if (N > 16) N = 16;
+        if (N < 2)
+            N = 2;
+        if (N > 16)
+            N = 16;
         P[0] = 0.0f;
         P[1] = st2094_intercept(N, Kx, Ky);
         for (int i = 2; i <= N; i++)
@@ -929,7 +1019,8 @@ void tm_st2094_40(float *lut, int n, const ToneParams &p)
         for (int i = 2; i <= N; i++)
             P[i] = mixf(1.0f, P[i], u);
         P[1] = mixf(st2094_intercept(N, Kx, Ky), P[1], u);
-    } else if (D > T)
+    }
+    else if (D > T)
     {
         const float w = powf(1 - (D - T) / (p.input_max - T), 1.4f);
         Ky *= T / D;
@@ -951,7 +1042,8 @@ void tm_st2094_40(float *lut, int n, const ToneParams &p)
         if (x <= Kx && Kx)
         {
             x *= Ky / Kx;
-        } else
+        }
+        else
         {
             const float t = (x - Kx) / (1 - Kx);
             x = 0;
@@ -974,15 +1066,15 @@ void tm_st2094_10(float *lut, int n, const ToneParams &p)
     const float y1 = p.output_min, y3 = p.output_max, y2 = dst_knee;
 
     const float cmat[3][3] = {
-        { x2*x3*(y2 - y3), x1*x3*(y3 - y1), x1*x2*(y1 - y2) },
-        { x3*y3 - x2*y2,   x1*y1 - x3*y3,   x2*y2 - x1*y1   },
-        { x3 - x2,         x1 - x3,         x2 - x1         },
+        {x2 * x3 * (y2 - y3), x1 * x3 * (y3 - y1), x1 * x2 * (y1 - y2)},
+        {x3 * y3 - x2 * y2, x1 * y1 - x3 * y3, x2 * y2 - x1 * y1},
+        {x3 - x2, x1 - x3, x2 - x1},
     };
     float coeffs[3];
     for (int i = 0; i < 3; i++)
         coeffs[i] = cmat[i][0] * y1 + cmat[i][1] * y2 + cmat[i][2] * y3;
 
-    const float k = 1.0 / (x3*y3*(x1 - x2) + x2*y2*(x3 - x1) + x1*y1*(x2 - x3));
+    const float k = 1.0 / (x3 * y3 * (x1 - x2) + x2 * y2 * (x3 - x1) + x1 * y1 * (x2 - x3));
     const float c1 = k * coeffs[0], c2 = k * coeffs[1], c3 = k * coeffs[2];
     for (int i = 0; i < n; i++)
         lut[i] = (c1 + c2 * lut[i]) / (1 + c3 * lut[i]);
@@ -1006,9 +1098,7 @@ void tm_bt2390(float *lut, int n, const ToneParams &p)
             float tb = (x - ks) / (1 - ks);
             float tb2 = tb * tb;
             float tb3 = tb2 * tb;
-            float pb = (2 * tb3 - 3 * tb2 + 1) * ks +
-                       (tb3 - 2 * tb2 + tb) * (1 - ks) +
-                       (-2 * tb3 + 3 * tb2) * maxLum;
+            float pb = (2 * tb3 - 3 * tb2 + 1) * ks + (tb3 - 2 * tb2 + tb) * (1 - ks) + (-2 * tb3 + 3 * tb2) * maxLum;
             x = x < ks ? x : pb;
         }
         if (x < 1)
@@ -1022,11 +1112,11 @@ void tm_bt2390(float *lut, int n, const ToneParams &p)
 
 void tm_bt2446a(float *lut, int n, const ToneParams &p)
 {
-    const float phdr = 1 + 32 * powf(p.input_max / 10000, 1/2.4f);
-    const float psdr = 1 + 32 * powf(p.output_max / 10000, 1/2.4f);
+    const float phdr = 1 + 32 * powf(p.input_max / 10000, 1 / 2.4f);
+    const float psdr = 1 + 32 * powf(p.output_max / 10000, 1 / 2.4f);
     for (int i = 0; i < n; i++)
     {
-        float x = powf(rescale_in(lut[i], p), 1/2.4f);
+        float x = powf(rescale_in(lut[i], p), 1 / 2.4f);
         x = logf(1 + (phdr - 1) * x) / logf(phdr);
         if (x <= 0.7399f)
             x = 1.0770f * x;
@@ -1091,10 +1181,8 @@ void tm_spline(float *lut, int n, const ToneParams &p)
 
 void tm_reinhard(float *lut, int n, const ToneParams &p)
 {
-    const float peak = rescale(p.input_max, p),
-                contrast = p.constants.reinhard_contrast,
-                offset = (1.0 - contrast) / contrast,
-                scale = (peak + offset) / peak;
+    const float peak = rescale(p.input_max, p), contrast = p.constants.reinhard_contrast,
+                offset = (1.0 - contrast) / contrast, scale = (peak + offset) / peak;
     for (int i = 0; i < n; i++)
     {
         float x = rescale(lut[i], p);
@@ -1106,11 +1194,10 @@ void tm_reinhard(float *lut, int n, const ToneParams &p)
 
 void tm_mobius(float *lut, int n, const ToneParams &p)
 {
-    const float peak = rescale(p.input_max, p),
-                j = p.constants.linear_knee;
-    const float a = -j*j * (peak - 1.0f) / (j*j - 2.0f * j + peak);
-    const float b = (j*j - 2.0f * j * peak + peak) / fmax2(1e-6f, peak - 1.0f);
-    const float scale = (b*b + 2.0f * b*j + j*j) / (b - a);
+    const float peak = rescale(p.input_max, p), j = p.constants.linear_knee;
+    const float a = -j * j * (peak - 1.0f) / (j * j - 2.0f * j + peak);
+    const float b = (j * j - 2.0f * j * peak + peak) / fmax2(1e-6f, peak - 1.0f);
+    const float scale = (b * b + 2.0f * b * j + j * j) / (b - a);
     for (int i = 0; i < n; i++)
     {
         float x = rescale(lut[i], p);
@@ -1122,13 +1209,12 @@ void tm_mobius(float *lut, int n, const ToneParams &p)
 inline float hable(float x)
 {
     const float A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
-    return ((x * (A*x + C*B) + D*E) / (x * (A*x + B) + D*F)) - E/F;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
 }
 
 void tm_hable(float *lut, int n, const ToneParams &p)
 {
-    const float peak = p.input_max / p.output_max,
-                scale = 1.0f / hable(peak);
+    const float peak = p.input_max / p.output_max, scale = 1.0f / hable(peak);
     for (int i = 0; i < n; i++)
     {
         float x = bt1886_oetf(lut[i], p.input_min, p.input_max);
@@ -1141,8 +1227,7 @@ void tm_hable(float *lut, int n, const ToneParams &p)
 
 void tm_gamma(float *lut, int n, const ToneParams &p)
 {
-    const float peak = rescale(p.input_max, p),
-                cutoff = p.constants.linear_knee,
+    const float peak = rescale(p.input_max, p), cutoff = p.constants.linear_knee,
                 gamma = logf(cutoff) / logf(cutoff / peak);
     for (int i = 0; i < n; i++)
     {
@@ -1163,54 +1248,66 @@ void tm_linear(float *lut, int n, const ToneParams &p)
     }
 }
 
-const ToneFunction TONE_CLIP        = { SCALE_NORM, tm_noop,      tm_noop };
-const ToneFunction TONE_ST2094_40   = { SCALE_NITS, tm_st2094_40, NULL };
-const ToneFunction TONE_ST2094_10   = { SCALE_NITS, tm_st2094_10, NULL };
-const ToneFunction TONE_BT2390      = { SCALE_PQ,   tm_bt2390,    NULL };
-const ToneFunction TONE_BT2446A     = { SCALE_NITS, tm_bt2446a,   tm_bt2446a_inv };
-const ToneFunction TONE_SPLINE      = { SCALE_PQ,   tm_spline,    tm_spline };
-const ToneFunction TONE_REINHARD    = { SCALE_NORM, tm_reinhard,  NULL };
-const ToneFunction TONE_MOBIUS      = { SCALE_NORM, tm_mobius,    NULL };
-const ToneFunction TONE_HABLE       = { SCALE_NORM, tm_hable,     NULL };
-const ToneFunction TONE_GAMMA       = { SCALE_NORM, tm_gamma,     NULL };
-const ToneFunction TONE_LINEAR      = { SCALE_PQ,   tm_linear,    tm_linear };
-const ToneFunction TONE_LINEARLIGHT = { SCALE_NORM, tm_linear,    tm_linear };
+const ToneFunction TONE_CLIP = {SCALE_NORM, tm_noop, tm_noop};
+const ToneFunction TONE_ST2094_40 = {SCALE_NITS, tm_st2094_40, NULL};
+const ToneFunction TONE_ST2094_10 = {SCALE_NITS, tm_st2094_10, NULL};
+const ToneFunction TONE_BT2390 = {SCALE_PQ, tm_bt2390, NULL};
+const ToneFunction TONE_BT2446A = {SCALE_NITS, tm_bt2446a, tm_bt2446a_inv};
+const ToneFunction TONE_SPLINE = {SCALE_PQ, tm_spline, tm_spline};
+const ToneFunction TONE_REINHARD = {SCALE_NORM, tm_reinhard, NULL};
+const ToneFunction TONE_MOBIUS = {SCALE_NORM, tm_mobius, NULL};
+const ToneFunction TONE_HABLE = {SCALE_NORM, tm_hable, NULL};
+const ToneFunction TONE_GAMMA = {SCALE_NORM, tm_gamma, NULL};
+const ToneFunction TONE_LINEAR = {SCALE_PQ, tm_linear, tm_linear};
+const ToneFunction TONE_LINEARLIGHT = {SCALE_NORM, tm_linear, tm_linear};
 
 const ToneFunction *toneFunction(uint32_t method)
 {
     switch (method)
     {
-        case ADM_HDR_TONEMAP_BT2390:       return &TONE_BT2390;
-        case ADM_HDR_TONEMAP_BT2446A:      return &TONE_BT2446A;
-        case ADM_HDR_TONEMAP_ST2094_40:    return &TONE_ST2094_40;
-        case ADM_HDR_TONEMAP_ST2094_10:    return &TONE_ST2094_10;
-        case ADM_HDR_TONEMAP_REINHARD:     return &TONE_REINHARD;
-        case ADM_HDR_TONEMAP_MOBIUS:       return &TONE_MOBIUS;
-        case ADM_HDR_TONEMAP_HABLE:        return &TONE_HABLE;
-        case ADM_HDR_TONEMAP_GAMMA:        return &TONE_GAMMA;
-        case ADM_HDR_TONEMAP_LINEAR:       return &TONE_LINEAR;
-        case ADM_HDR_TONEMAP_LINEAR_LIGHT: return &TONE_LINEARLIGHT;
-        case ADM_HDR_TONEMAP_CLIP:         return &TONE_CLIP;
-        case ADM_HDR_TONEMAP_SPLINE:
-        default:                           return &TONE_SPLINE;
+    case ADM_HDR_TONEMAP_BT2390:
+        return &TONE_BT2390;
+    case ADM_HDR_TONEMAP_BT2446A:
+        return &TONE_BT2446A;
+    case ADM_HDR_TONEMAP_ST2094_40:
+        return &TONE_ST2094_40;
+    case ADM_HDR_TONEMAP_ST2094_10:
+        return &TONE_ST2094_10;
+    case ADM_HDR_TONEMAP_REINHARD:
+        return &TONE_REINHARD;
+    case ADM_HDR_TONEMAP_MOBIUS:
+        return &TONE_MOBIUS;
+    case ADM_HDR_TONEMAP_HABLE:
+        return &TONE_HABLE;
+    case ADM_HDR_TONEMAP_GAMMA:
+        return &TONE_GAMMA;
+    case ADM_HDR_TONEMAP_LINEAR:
+        return &TONE_LINEAR;
+    case ADM_HDR_TONEMAP_LINEAR_LIGHT:
+        return &TONE_LINEARLIGHT;
+    case ADM_HDR_TONEMAP_CLIP:
+        return &TONE_CLIP;
+    case ADM_HDR_TONEMAP_SPLINE:
+    default:
+        return &TONE_SPLINE;
     }
 }
 
 void tone_fix_constants(ToneConstants &c)
 {
     const float eps = 1e-6f;
-    c.knee_adaptation   = clampf(c.knee_adaptation, 0.0f, 1.0f);
-    c.knee_minimum      = clampf(c.knee_minimum, eps, 0.5f - eps);
-    c.knee_maximum      = clampf(c.knee_maximum, 0.5f + eps, 1.0f - eps);
-    c.knee_default      = clampf(c.knee_default, c.knee_minimum, c.knee_maximum);
-    c.knee_offset       = clampf(c.knee_offset, 0.5f, 2.0f);
-    c.slope_tuning      = clampf(c.slope_tuning, 0.0f, 10.0f);
-    c.slope_offset      = clampf(c.slope_offset, 0.0f, 1.0f);
-    c.spline_contrast   = clampf(c.spline_contrast, 0.0f, 1.5f);
-    c.spline_shoulder   = clampf(c.spline_shoulder, 0.0f, 1.0f);
+    c.knee_adaptation = clampf(c.knee_adaptation, 0.0f, 1.0f);
+    c.knee_minimum = clampf(c.knee_minimum, eps, 0.5f - eps);
+    c.knee_maximum = clampf(c.knee_maximum, 0.5f + eps, 1.0f - eps);
+    c.knee_default = clampf(c.knee_default, c.knee_minimum, c.knee_maximum);
+    c.knee_offset = clampf(c.knee_offset, 0.5f, 2.0f);
+    c.slope_tuning = clampf(c.slope_tuning, 0.0f, 10.0f);
+    c.slope_offset = clampf(c.slope_offset, 0.0f, 1.0f);
+    c.spline_contrast = clampf(c.spline_contrast, 0.0f, 1.5f);
+    c.spline_shoulder = clampf(c.spline_shoulder, 0.0f, 1.0f);
     c.reinhard_contrast = clampf(c.reinhard_contrast, eps, 1.0f - eps);
-    c.linear_knee       = clampf(c.linear_knee, eps, 1.0f - eps);
-    c.exposure          = clampf(c.exposure, eps, 10.0f);
+    c.linear_knee = clampf(c.linear_knee, eps, 1.0f - eps);
+    c.exposure = clampf(c.exposure, eps, 10.0f);
 }
 
 bool tone_params_noop(const ToneParams &p)
@@ -1220,9 +1317,7 @@ bool tone_params_noop(const ToneParams &p)
     float out_min = hdr_rescale(p.output_scaling, SCALE_NITS, p.output_min);
     float out_max = hdr_rescale(p.output_scaling, SCALE_NITS, p.output_max);
     bool can_inverse = p.function->map_inverse != NULL;
-    return fabs(in_min - out_min) < 1e-4 &&
-           in_max < out_max + 1e-2 &&
-           (out_max < in_max + 1e-2 || !can_inverse);
+    return fabs(in_min - out_min) < 1e-4 && in_max < out_max + 1e-2 && (out_max < in_max + 1e-2 || !can_inverse);
 }
 
 void tone_params_infer(ToneParams &p)
@@ -1245,9 +1340,9 @@ ToneParams tone_fix_params(const ToneParams &params)
     const ToneFunction *fun = fixed.function;
     fixed.input_scaling = fun->scaling;
     fixed.output_scaling = fun->scaling;
-    fixed.input_min  = hdr_rescale(params.input_scaling,  fun->scaling, fixed.input_min);
-    fixed.input_max  = hdr_rescale(params.input_scaling,  fun->scaling, fixed.input_max);
-    fixed.input_avg  = hdr_rescale(params.input_scaling,  fun->scaling, fixed.input_avg);
+    fixed.input_min = hdr_rescale(params.input_scaling, fun->scaling, fixed.input_min);
+    fixed.input_max = hdr_rescale(params.input_scaling, fun->scaling, fixed.input_max);
+    fixed.input_avg = hdr_rescale(params.input_scaling, fun->scaling, fixed.input_avg);
     fixed.output_min = hdr_rescale(params.output_scaling, fun->scaling, fixed.output_min);
     fixed.output_max = hdr_rescale(params.output_scaling, fun->scaling, fixed.output_max);
     return fixed;
@@ -1296,7 +1391,7 @@ struct GamutConstants
     float colorimetric_gamma, softclip_knee, softclip_desat, perceptual_deadzone, perceptual_strength;
 };
 
-const GamutConstants GAMUT_CONSTANTS_DEFAULT = { 1.80f, 0.70f, 0.35f, 0.30f, 0.80f };
+const GamutConstants GAMUT_CONSTANTS_DEFAULT = {1.80f, 0.70f, 0.35f, 0.30f, 0.80f};
 
 struct GamutParams
 {
@@ -1306,31 +1401,48 @@ struct GamutParams
     float min_luma, max_luma; // PQ
 };
 
-enum { GAMUT_LUT_I = 48, GAMUT_LUT_C = 32, GAMUT_LUT_H = 256 };
+enum
+{
+    GAMUT_LUT_I = 48,
+    GAMUT_LUT_C = 32,
+    GAMUT_LUT_H = 256
+};
 
-struct RGBf { float R, G, B; };
-struct IPTf { float I, P, T; };
-struct IChf { float I, C, h; };
+struct RGBf
+{
+    float R, G, B;
+};
+struct IPTf
+{
+    float I, P, T;
+};
+struct IChf
+{
+    float I, C, h;
+};
 
 inline IChf ipt2ich(IPTf c)
 {
-    IChf r = { c.I, sqrtf(c.P * c.P + c.T * c.T), atan2f(c.T, c.P) };
+    IChf r = {c.I, sqrtf(c.P * c.P + c.T * c.T), atan2f(c.T, c.P)};
     return r;
 }
 
 inline IPTf ich2ipt(IChf c)
 {
-    IPTf r = { c.I, c.C * cosf(c.h), c.C * sinf(c.h) };
+    IPTf r = {c.I, c.C * cosf(c.h), c.C * sinf(c.h)};
     return r;
 }
 
-enum { GM_PQ_LUT_SIZE = 1024 };
+enum
+{
+    GM_PQ_LUT_SIZE = 1024
+};
 float gm_pq_eotf_lut[GM_PQ_LUT_SIZE + 1];
 
 inline float gm_pq_eotf(float x)
 {
-    float idxf  = fmin2(fmax2(x, 0.0f), 1.0f) * (GM_PQ_LUT_SIZE - 1);
-    int ipart   = (int)floorf(idxf);
+    float idxf = fmin2(fmax2(x, 0.0f), 1.0f) * (GM_PQ_LUT_SIZE - 1);
+    int ipart = (int)floorf(idxf);
     float fpart = idxf - ipart;
     return mixf(gm_pq_eotf_lut[ipart], gm_pq_eotf_lut[ipart + 1], fpart);
 }
@@ -1362,8 +1474,8 @@ void get_gamuts(Gamut *dst, Gamut *src, GamutCache *cache, const GamutParams &pa
     Gamut base;
     base.min_luma = params.min_luma;
     base.max_luma = params.max_luma;
-    base.min_rgb  = gm_pq_eotf(params.min_luma) - epsilon;
-    base.max_rgb  = gm_pq_eotf(params.max_luma) + epsilon;
+    base.min_rgb = gm_pq_eotf(params.min_luma) - epsilon;
+    base.max_rgb = gm_pq_eotf(params.max_luma) + epsilon;
     base.peak_cache = NULL;
     if (dst)
     {
@@ -1414,22 +1526,18 @@ inline bool ingamut(IPTf c, const Gamut &g)
     const float Lp = c.I + 0.097568930514613919f * c.P + 0.2052264331645916f * c.T;
     const float Mp = c.I - 0.11387648547314712f * c.P + 0.13321715836999806f * c.T;
     const float Sp = c.I + 0.032615109917066409f * c.P - 0.67688718306917931f * c.T;
-    if (Lp < g.min_luma || Lp > g.max_luma ||
-        Mp < g.min_luma || Mp > g.max_luma ||
-        Sp < g.min_luma || Sp > g.max_luma)
+    if (Lp < g.min_luma || Lp > g.max_luma || Mp < g.min_luma || Mp > g.max_luma || Sp < g.min_luma || Sp > g.max_luma)
         return false;
     const float L = gm_pq_eotf(Lp), M = gm_pq_eotf(Mp), S = gm_pq_eotf(Sp);
     const float R = g.lms2rgb.m[0][0] * L + g.lms2rgb.m[0][1] * M + g.lms2rgb.m[0][2] * S;
     const float G = g.lms2rgb.m[1][0] * L + g.lms2rgb.m[1][1] * M + g.lms2rgb.m[1][2] * S;
     const float B = g.lms2rgb.m[2][0] * L + g.lms2rgb.m[2][1] * M + g.lms2rgb.m[2][2] * S;
-    return R >= g.min_rgb && R <= g.max_rgb &&
-           G >= g.min_rgb && G <= g.max_rgb &&
-           B >= g.min_rgb && B <= g.max_rgb;
+    return R >= g.min_rgb && R <= g.max_rgb && G >= g.min_rgb && G <= g.max_rgb && B >= g.min_rgb && B <= g.max_rgb;
 }
 
 inline IChf mix_exp(IChf c, float x, float gamma, float base)
 {
-    IChf r = { base + (c.I - base) * powf(x, gamma), c.C * x, c.h };
+    IChf r = {base + (c.I - base) * powf(x, gamma), c.C * x, c.h};
     return r;
 }
 
@@ -1447,16 +1555,22 @@ IChf desat_bounded(float I, float h, float Cmin, float Cmax, const Gamut &g)
     IChf r;
     if (I <= g.min_luma)
     {
-        r.I = g.min_luma; r.C = 0; r.h = h;
+        r.I = g.min_luma;
+        r.C = 0;
+        r.h = h;
         return r;
     }
     if (I >= g.max_luma)
     {
-        r.I = g.max_luma; r.C = 0; r.h = h;
+        r.I = g.max_luma;
+        r.C = 0;
+        r.h = h;
         return r;
     }
     const float maxDI = I * GM_MAX_DELTA;
-    r.I = I; r.C = (Cmin + Cmax) / 2; r.h = h;
+    r.I = I;
+    r.C = (Cmin + Cmax) / 2;
+    r.h = h;
     do
     {
         if (ingamut(ich2ipt(r), g))
@@ -1476,11 +1590,11 @@ IChf saturate(float hue, const Gamut &g)
     const float invphi = 0.6180339887498948f;
     const float invphi2 = 0.38196601125010515f;
 
-    IChf lo = { g.min_luma, 0, hue };
-    IChf hi = { g.max_luma, 0, hue };
+    IChf lo = {g.min_luma, 0, hue};
+    IChf hi = {g.max_luma, 0, hue};
     float de = hi.I - lo.I;
-    IChf a = { lo.I + invphi2 * de, 0, 0 };
-    IChf b = { lo.I + invphi  * de, 0, 0 };
+    IChf a = {lo.I + invphi2 * de, 0, 0};
+    IChf b = {lo.I + invphi * de, 0, 0};
     a = desat_bounded(a.I, hue, 0.0f, 0.5f, g);
     b = desat_bounded(b.I, hue, 0.0f, 0.5f, g);
 
@@ -1493,7 +1607,8 @@ IChf saturate(float hue, const Gamut &g)
             b = a;
             a.I = lo.I + invphi2 * de;
             a = desat_bounded(a.I, hue, lo.C - GM_MAX_DELTA, 0.5f, g);
-        } else
+        }
+        else
         {
             lo = a;
             a = b;
@@ -1511,7 +1626,7 @@ IPTf clip_gamma(IPTf ipt, float gamma, const Gamut &g)
 {
     if (ipt.I <= g.min_luma)
     {
-        IPTf r = { g.min_luma, 0, 0 };
+        IPTf r = {g.min_luma, 0, 0};
         return r;
     }
     if (ingamut(ipt, g))
@@ -1547,9 +1662,9 @@ float gm_softclip(float value, float source, float target, const GamutConstants 
     const float j = c.softclip_knee;
     if (x <= j || peak <= 1.0)
         return value;
-    const float a = -j*j * (peak - 1.0f) / (j*j - 2.0f * j + peak);
-    const float b = (j*j - 2.0f * j * peak + peak) / fmax2(1e-6f, peak - 1.0f);
-    const float scale = (b*b + 2.0f * b*j + j*j) / (b - a);
+    const float a = -j * j * (peak - 1.0f) / (j * j - 2.0f * j + peak);
+    const float b = (j * j - 2.0f * j * peak + peak) / fmax2(1e-6f, peak - 1.0f);
+    const float scale = (b * b + 2.0f * b * j + j * j) / (b - a);
     return scale * (x + a) / (x + b) * target;
 }
 
@@ -1583,115 +1698,111 @@ void gamut_map_ipt(float *lut, int count, const GamutParams &params)
 
     switch (params.mode)
     {
-        case ADM_HDR_GAMUT_PERCEPTUAL:
-            for (int i = 0; i < count; i++)
-            {
-                IPTf ipt = it[i];
-                IChf ich = ipt2ich(ipt);
-                IChf src_peak = saturate(ich.h, src);
-                IChf dst_peak = saturate(ich.h, dst);
-                IPTf mapped = rgb2ipt(ipt2rgb(ipt, src), dst);
+    case ADM_HDR_GAMUT_PERCEPTUAL:
+        for (int i = 0; i < count; i++)
+        {
+            IPTf ipt = it[i];
+            IChf ich = ipt2ich(ipt);
+            IChf src_peak = saturate(ich.h, src);
+            IChf dst_peak = saturate(ich.h, dst);
+            IPTf mapped = rgb2ipt(ipt2rgb(ipt, src), dst);
 
-                const float maxC = fmax2(src_peak.C, dst_peak.C);
-                float k = smoothstepf(c.perceptual_deadzone, 1.0f, ich.C / maxC);
-                k *= c.perceptual_strength;
-                ipt.I = mixf(ipt.I, mapped.I, k);
-                ipt.P = mixf(ipt.P, mapped.P, k);
-                ipt.T = mixf(ipt.T, mapped.T, k);
+            const float maxC = fmax2(src_peak.C, dst_peak.C);
+            float k = smoothstepf(c.perceptual_deadzone, 1.0f, ich.C / maxC);
+            k *= c.perceptual_strength;
+            ipt.I = mixf(ipt.I, mapped.I, k);
+            ipt.P = mixf(ipt.P, mapped.P, k);
+            ipt.T = mixf(ipt.T, mapped.T, k);
 
-                RGBf speak = ipt2rgb(ich2ipt(src_peak), dst);
-                RGBf rgb = ipt2rgb(ipt, dst);
-                const float mx = max3f(rgb.R, rgb.G, rgb.B);
-                const float mn = min3f(rgb.R, rgb.G, rgb.B);
-                const float sat = 1.0f - fmax2(mn, 0.0f) / fmax2(mx, 1e-6f);
-                const float ext = fmax2(max3f(speak.R, speak.G, speak.B), mx);
-                rgb.R = mixf(rgb.R, gm_softclip(rgb.R, ext, dst.max_rgb, c), sat);
-                rgb.G = mixf(rgb.G, gm_softclip(rgb.G, ext, dst.max_rgb, c), sat);
-                rgb.B = mixf(rgb.B, gm_softclip(rgb.B, ext, dst.max_rgb, c), sat);
-                rgb.R = clampf(rgb.R, dst.min_rgb, dst.max_rgb);
-                rgb.G = clampf(rgb.G, dst.min_rgb, dst.max_rgb);
-                rgb.B = clampf(rgb.B, dst.min_rgb, dst.max_rgb);
-                it[i] = rgb2ipt(rgb, dst);
-            }
-            break;
-        case ADM_HDR_GAMUT_RELATIVE:
-            for (int i = 0; i < count; i++)
-                it[i] = clip_gamma(it[i], c.colorimetric_gamma, dst);
-            break;
-        case ADM_HDR_GAMUT_DESATURATE:
-            for (int i = 0; i < count; i++)
-                it[i] = clip_gamma(it[i], 0.0f, dst);
-            break;
-        case ADM_HDR_GAMUT_SATURATION:
-            for (int i = 0; i < count; i++)
-                it[i] = rgb2ipt(ipt2rgb(it[i], src), dst);
-            break;
-        case ADM_HDR_GAMUT_ABSOLUTE:
+            RGBf speak = ipt2rgb(ich2ipt(src_peak), dst);
+            RGBf rgb = ipt2rgb(ipt, dst);
+            const float mx = max3f(rgb.R, rgb.G, rgb.B);
+            const float mn = min3f(rgb.R, rgb.G, rgb.B);
+            const float sat = 1.0f - fmax2(mn, 0.0f) / fmax2(mx, 1e-6f);
+            const float ext = fmax2(max3f(speak.R, speak.G, speak.B), mx);
+            rgb.R = mixf(rgb.R, gm_softclip(rgb.R, ext, dst.max_rgb, c), sat);
+            rgb.G = mixf(rgb.G, gm_softclip(rgb.G, ext, dst.max_rgb, c), sat);
+            rgb.B = mixf(rgb.B, gm_softclip(rgb.B, ext, dst.max_rgb, c), sat);
+            rgb.R = clampf(rgb.R, dst.min_rgb, dst.max_rgb);
+            rgb.G = clampf(rgb.G, dst.min_rgb, dst.max_rgb);
+            rgb.B = clampf(rgb.B, dst.min_rgb, dst.max_rgb);
+            it[i] = rgb2ipt(rgb, dst);
+        }
+        break;
+    case ADM_HDR_GAMUT_RELATIVE:
+        for (int i = 0; i < count; i++)
+            it[i] = clip_gamma(it[i], c.colorimetric_gamma, dst);
+        break;
+    case ADM_HDR_GAMUT_DESATURATE:
+        for (int i = 0; i < count; i++)
+            it[i] = clip_gamma(it[i], 0.0f, dst);
+        break;
+    case ADM_HDR_GAMUT_SATURATION:
+        for (int i = 0; i < count; i++)
+            it[i] = rgb2ipt(ipt2rgb(it[i], src), dst);
+        break;
+    case ADM_HDR_GAMUT_ABSOLUTE: {
+        Mat3 m;
+        m = (get_adaptation_matrix(params.output_gamut.white, params.input_gamut.white));
+        for (int i = 0; i < count; i++)
+        {
+            RGBf rgb = ipt2rgb(it[i], dst);
+            float v[3] = {rgb.R, rgb.G, rgb.B};
+            m.apply(v, v);
+            RGBf o = {v[0], v[1], v[2]};
+            it[i] = clip_gamma(rgb2ipt(o, dst), c.colorimetric_gamma, dst);
+        }
+    }
+    break;
+    case ADM_HDR_GAMUT_HIGHLIGHT:
+        for (int i = 0; i < count; i++)
+        {
+            IPTf ipt = it[i];
+            if (!ingamut(ipt, dst))
             {
-                Mat3 m;
-                m = (get_adaptation_matrix(params.output_gamut.white, params.input_gamut.white));
-                for (int i = 0; i < count; i++)
-                {
-                    RGBf rgb = ipt2rgb(it[i], dst);
-                    float v[3] = { rgb.R, rgb.G, rgb.B };
-                    m.apply(v, v);
-                    RGBf o = { v[0], v[1], v[2] };
-                    it[i] = clip_gamma(rgb2ipt(o, dst), c.colorimetric_gamma, dst);
-                }
+                ipt.I = fmin2(ipt.I + 0.1f, 1.0f);
+                ipt.P = clampf(-1.2f * ipt.P, -0.5f, 0.5f);
+                ipt.T = clampf(-1.2f * ipt.T, -0.5f, 0.5f);
             }
-            break;
-        case ADM_HDR_GAMUT_HIGHLIGHT:
-            for (int i = 0; i < count; i++)
-            {
-                IPTf ipt = it[i];
-                if (!ingamut(ipt, dst))
-                {
-                    ipt.I = fmin2(ipt.I + 0.1f, 1.0f);
-                    ipt.P = clampf(-1.2f * ipt.P, -0.5f, 0.5f);
-                    ipt.T = clampf(-1.2f * ipt.T, -0.5f, 0.5f);
-                }
-                it[i] = ipt;
-            }
-            break;
-        case ADM_HDR_GAMUT_LINEAR:
-            {
-                float gain = 1.0f;
-                for (float hue = -M_PI; hue < M_PI; hue += 0.1f)
-                    gain = fmin2(gain, saturate(hue, dst).C / saturate(hue, src).C);
-                for (int i = 0; i < count; i++)
-                {
-                    IChf ich = ipt2ich(it[i]);
-                    ich.C *= gain;
-                    it[i] = ich2ipt(ich);
-                }
-            }
-            break;
-        case ADM_HDR_GAMUT_DARKEN:
-            {
-                const RGBf points[6] = {
-                    {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
-                    {0, 1, 1}, {1, 0, 1}, {1, 1, 0},
-                };
-                float gain = 1.0f;
-                for (int i = 0; i < 6; i++)
-                {
-                    const RGBf p = ipt2rgb(rgb2ipt(points[i], src), dst);
-                    const float maxRGB = max3f(p.R, p.G, p.B);
-                    gain = fmin2(gain, 1.0 / maxRGB);
-                }
-                for (int i = 0; i < count; i++)
-                {
-                    RGBf rgb = ipt2rgb(it[i], dst);
-                    rgb.R *= gain;
-                    rgb.G *= gain;
-                    rgb.B *= gain;
-                    it[i] = clip_gamma(rgb2ipt(rgb, dst), c.colorimetric_gamma, dst);
-                }
-            }
-            break;
-        case ADM_HDR_GAMUT_CLIP:
-        default:
-            break;
+            it[i] = ipt;
+        }
+        break;
+    case ADM_HDR_GAMUT_LINEAR: {
+        float gain = 1.0f;
+        for (float hue = -M_PI; hue < M_PI; hue += 0.1f)
+            gain = fmin2(gain, saturate(hue, dst).C / saturate(hue, src).C);
+        for (int i = 0; i < count; i++)
+        {
+            IChf ich = ipt2ich(it[i]);
+            ich.C *= gain;
+            it[i] = ich2ipt(ich);
+        }
+    }
+    break;
+    case ADM_HDR_GAMUT_DARKEN: {
+        const RGBf points[6] = {
+            {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0},
+        };
+        float gain = 1.0f;
+        for (int i = 0; i < 6; i++)
+        {
+            const RGBf p = ipt2rgb(rgb2ipt(points[i], src), dst);
+            const float maxRGB = max3f(p.R, p.G, p.B);
+            gain = fmin2(gain, 1.0 / maxRGB);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            RGBf rgb = ipt2rgb(it[i], dst);
+            rgb.R *= gain;
+            rgb.G *= gain;
+            rgb.B *= gain;
+            it[i] = clip_gamma(rgb2ipt(rgb, dst), c.colorimetric_gamma, dst);
+        }
+    }
+    break;
+    case ADM_HDR_GAMUT_CLIP:
+    default:
+        break;
     }
 }
 
@@ -1713,7 +1824,8 @@ void *threadTrampoline(void *arg)
 
 void runThreads(int n, const std::function<void(int)> &fn)
 {
-    if (n > 64) n = 64;
+    if (n > 64)
+        n = 64;
     if (n <= 1)
     {
         fn(0);
@@ -1739,8 +1851,10 @@ void runThreads(int n, const std::function<void(int)> &fn)
 int processorCount(void)
 {
     int n = ADM_cpu_num_processors();
-    if (n < 1) n = 1;
-    if (n > 64) n = 64;
+    if (n < 1)
+        n = 1;
+    if (n > 64)
+        n = 64;
     return n;
 }
 
@@ -1762,14 +1876,14 @@ GamutLut *gamutLutCache[GAMUT_LUT_CACHE_SIZE];
 bool gamut_params_equal(const GamutParams &a, const GamutParams &b)
 {
     return a.mode == b.mode && a.min_luma == b.min_luma && a.max_luma == b.max_luma &&
-           primaries_equal(a.input_gamut, b.input_gamut) &&
-           primaries_equal(a.output_gamut, b.output_gamut) &&
+           primaries_equal(a.input_gamut, b.input_gamut) && primaries_equal(a.output_gamut, b.output_gamut) &&
            !memcmp(&a.constants, &b.constants, sizeof(a.constants));
 }
 
 void gamutLutRelease(GamutLut *lut)
 {
-    if (!lut) return;
+    if (!lut)
+        return;
     gamutLutMutex.lock();
     lut->refs--;
     if (!lut->refs)
@@ -1780,7 +1894,7 @@ void gamutLutRelease(GamutLut *lut)
                 cached = true;
         if (!cached)
         {
-            delete [] lut->data;
+            delete[] lut->data;
             delete lut;
         }
     }
@@ -1790,7 +1904,8 @@ void gamutLutRelease(GamutLut *lut)
 void initGamutPqLut(void)
 {
     static bool done = false;
-    if (done) return;
+    if (done)
+        return;
     for (int i = 0; i < GM_PQ_LUT_SIZE; i++)
     {
         // double precision, like the table hardcoded in libplacebo
@@ -1832,7 +1947,7 @@ GamutLut *gamutLutAcquire(const GamutParams &params, int threads)
                 float Ix = (float)I / (GAMUT_LUT_I - 1);
                 float Cx = (float)C / (GAMUT_LUT_C - 1);
                 float hx = (float)h / (GAMUT_LUT_H - 1);
-                IChf ich = { mixf(params.min_luma, params.max_luma, Ix), mixf(0.0f, 0.5f, Cx), mixf(-M_PI, M_PI, hx) };
+                IChf ich = {mixf(params.min_luma, params.max_luma, Ix), mixf(0.0f, 0.5f, Cx), mixf(-M_PI, M_PI, hx)};
                 IPTf ipt = ich2ipt(ich);
                 float *o = data + ((h * GAMUT_LUT_C + C) * GAMUT_LUT_I + I) * 3;
                 o[0] = ipt.I;
@@ -1843,7 +1958,8 @@ GamutLut *gamutLutAcquire(const GamutParams &params, int threads)
     }
     // Workers take contiguous hue ranges, as the per hue caches expect
     int n = threads;
-    if (n > GAMUT_LUT_H) n = GAMUT_LUT_H;
+    if (n > GAMUT_LUT_H)
+        n = GAMUT_LUT_H;
     runThreads(n, [&](int t) {
         int start = (GAMUT_LUT_H * t) / n;
         int end = (GAMUT_LUT_H * (t + 1)) / n;
@@ -1858,7 +1974,7 @@ GamutLut *gamutLutAcquire(const GamutParams &params, int threads)
     gamutLutCache[0] = lut;
     if (evicted && !evicted->refs)
     {
-        delete [] evicted->data;
+        delete[] evicted->data;
         delete evicted;
     }
     lut->refs++; // reference held by the cache, never dropped
@@ -1872,17 +1988,23 @@ inline void gamutLutSample(const float *lut, float idxI, float idxC, float idxH,
     float fI = clampf(idxI, 0.0f, 1.0f) * (GAMUT_LUT_I - 1);
     float fC = clampf(idxC, 0.0f, 1.0f) * (GAMUT_LUT_C - 1);
     float fH = clampf(idxH, 0.0f, 1.0f) * (GAMUT_LUT_H - 1);
-    int iI = (int)fI; if (iI > GAMUT_LUT_I - 2) iI = GAMUT_LUT_I - 2;
-    int iC = (int)fC; if (iC > GAMUT_LUT_C - 2) iC = GAMUT_LUT_C - 2;
-    int iH = (int)fH; if (iH > GAMUT_LUT_H - 2) iH = GAMUT_LUT_H - 2;
+    int iI = (int)fI;
+    if (iI > GAMUT_LUT_I - 2)
+        iI = GAMUT_LUT_I - 2;
+    int iC = (int)fC;
+    if (iC > GAMUT_LUT_C - 2)
+        iC = GAMUT_LUT_C - 2;
+    int iH = (int)fH;
+    if (iH > GAMUT_LUT_H - 2)
+        iH = GAMUT_LUT_H - 2;
     float dI = fI - iI, dC = fC - iC, dH = fH - iH;
     const int sI = 3, sC = GAMUT_LUT_I * 3, sH = GAMUT_LUT_C * GAMUT_LUT_I * 3;
     const float *p = lut + iH * sH + iC * sC + iI * sI;
     for (int k = 0; k < 3; k++)
     {
-        float c00 = mixf(p[k],           p[k + sI],           dI);
-        float c01 = mixf(p[k + sC],      p[k + sC + sI],      dI);
-        float c10 = mixf(p[k + sH],      p[k + sH + sI],      dI);
+        float c00 = mixf(p[k], p[k + sI], dI);
+        float c01 = mixf(p[k + sC], p[k + sC + sI], dI);
+        float c10 = mixf(p[k + sH], p[k + sH + sI], dI);
         float c11 = mixf(p[k + sH + sC], p[k + sH + sC + sI], dI);
         float c0 = mixf(c00, c01, dC);
         float c1 = mixf(c10, c11, dC);
@@ -1894,7 +2016,12 @@ inline void gamutLutSample(const float *lut, float idxI, float idxC, float idxH,
 // Blue noise (port of libplacebo / mpv pl_generate_blue_noise), 64x64,
 // with a fixed pseudo random sequence so that the output is reproducible
 //------------------------------------------------------------------------------
-enum { BN_SIZEB = 6, BN_SIZE = 1 << BN_SIZEB, BN_SIZE2 = BN_SIZE * BN_SIZE };
+enum
+{
+    BN_SIZEB = 6,
+    BN_SIZE = 1 << BN_SIZEB,
+    BN_SIZE2 = BN_SIZE * BN_SIZE
+};
 float blueNoise[BN_SIZE2];
 uint16_t blueNoiseInt[BN_SIZE2]; // the same, * 4096 (a permutation of 0 .. 4095)
 
@@ -1926,14 +2053,10 @@ void generateBlueNoise(float *data)
             int sq = cx * cx + cy * cy;
             double e = exp(-sqrt((double)sq) * sigma);
             uint64_t v = e / gauss_size2 * (double)UINT64_MAX;
-            gauss[BN_XY(gx, gy)] =
-                gauss[BN_XY(gy, gx)] =
-                gauss[BN_XY(gx, gauss_size - 1 - gy)] =
-                gauss[BN_XY(gy, gauss_size - 1 - gx)] =
-                gauss[BN_XY(gauss_size - 1 - gx, gy)] =
-                gauss[BN_XY(gauss_size - 1 - gy, gx)] =
-                gauss[BN_XY(gauss_size - 1 - gx, gauss_size - 1 - gy)] =
-                gauss[BN_XY(gauss_size - 1 - gy, gauss_size - 1 - gx)] = v;
+            gauss[BN_XY(gx, gy)] = gauss[BN_XY(gy, gx)] = gauss[BN_XY(gx, gauss_size - 1 - gy)] =
+                gauss[BN_XY(gy, gauss_size - 1 - gx)] = gauss[BN_XY(gauss_size - 1 - gx, gy)] =
+                    gauss[BN_XY(gauss_size - 1 - gy, gx)] = gauss[BN_XY(gauss_size - 1 - gx, gauss_size - 1 - gy)] =
+                        gauss[BN_XY(gauss_size - 1 - gy, gauss_size - 1 - gx)] = v;
         }
     }
 
@@ -1965,7 +2088,9 @@ void generateBlueNoise(float *data)
             r = size2 / 2;
         else
         {
-            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; // xorshift32
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5; // xorshift32
             r = randomat[rng % resnum];
         }
         // setbit
@@ -1986,11 +2111,11 @@ void generateBlueNoise(float *data)
             data[x + y * size] = unimat[BN_XY(x, y)] / (float)size2;
 #undef BN_XY
 #undef BN_WRAP
-    delete [] gauss;
-    delete [] gaussmat;
-    delete [] randomat;
-    delete [] unimat;
-    delete [] calcmat;
+    delete[] gauss;
+    delete[] gaussmat;
+    delete[] randomat;
+    delete[] unimat;
+    delete[] calcmat;
 }
 
 void initStatics(void)
@@ -2014,14 +2139,14 @@ void initStatics(void)
 //*****************************************************************************
 enum
 {
-    PQ_BITS   = 14,
-    PQ_MAX    = (1 << PQ_BITS) - 1,
-    LIN_BITS  = 16,
-    LIN_MAX   = (1 << LIN_BITS) - 1,
+    PQ_BITS = 14,
+    PQ_MAX = (1 << PQ_BITS) - 1,
+    LIN_BITS = 16,
+    LIN_MAX = (1 << LIN_BITS) - 1,
     HIST_BITS = 7,
     HIST_BIAS = 1 << (HIST_BITS - 1),
     HIST_BINS = (1 << HIST_BITS) - HIST_BIAS,
-    WG_SIZE   = 16  // work group: 16x16 pixels
+    WG_SIZE = 16 // work group: 16x16 pixels
 };
 #define HIST_PQ(bin) (((bin) + HIST_BIAS) << (PQ_BITS - HIST_BITS))
 
@@ -2036,15 +2161,20 @@ struct PeakMeasurement
     uint64_t sum_pq, sum_lin;
     uint32_t max_pq, max_rgb;
     uint64_t hist[HIST_BINS];
-    void clear(void) { memset(this, 0, sizeof(*this)); }
+    void clear(void)
+    {
+        memset(this, 0, sizeof(*this));
+    }
     void merge(const PeakMeasurement &o)
     {
         wg_count += o.wg_count;
         wg_active += o.wg_active;
         sum_pq += o.sum_pq;
         sum_lin += o.sum_lin;
-        if (o.max_pq > max_pq) max_pq = o.max_pq;
-        if (o.max_rgb > max_rgb) max_rgb = o.max_rgb;
+        if (o.max_pq > max_pq)
+            max_pq = o.max_pq;
+        if (o.max_rgb > max_rgb)
+            max_rgb = o.max_rgb;
         for (int i = 0; i < HIST_BINS; i++)
             hist[i] += o.hist[i];
     }
@@ -2054,7 +2184,10 @@ struct PeakState
 {
     float avg_pq, max_pq, scene_avg_pq, scene_max_pq, max_y_pq; // avg_pq == 0 means no data
     PeakParams params;
-    void reset(void) { avg_pq = max_pq = scene_avg_pq = scene_max_pq = max_y_pq = 0; }
+    void reset(void)
+    {
+        avg_pq = max_pq = scene_avg_pq = scene_max_pq = max_y_pq = 0;
+    }
 };
 
 inline float iir_coeff(float rate)
@@ -2087,10 +2220,10 @@ float measure_peak(const PeakMeasurement &data, float percentile, float frame_ma
             sum = next;
             continue;
         }
-        const uint64_t count_low  = sum;
+        const uint64_t count_low = sum;
         const uint64_t count_high = next + 1;
-        const float pq_low  = (float)HIST_PQ(i) / PQ_MAX;
-        float pq_high       = (float)HIST_PQ(i + 1) / PQ_MAX;
+        const float pq_low = (float)HIST_PQ(i) / PQ_MAX;
+        float pq_high = (float)HIST_PQ(i + 1) / PQ_MAX;
         if (count_high > total_pixels)
             pq_high = fmax2(frame_max, pq_low);
         const float ratio = (float)(target_pixel - count_low) / (count_high - count_low);
@@ -2111,7 +2244,8 @@ void update_peak_state(PeakState &st, const PeakMeasurement &data)
         max_pq = hdr_rescale(SCALE_NITS, SCALE_PQ, 10000.0f * data.max_rgb / (float)LIN_MAX);
         max_pq = measure_peak(data, params.percentile, max_pq);
         scene_max_pq = max_pq;
-    } else
+    }
+    else
     {
         avg_pq = max_pq = scene_avg_pq = scene_max_pq = max_y_pq = HDR_BLACK;
     }
@@ -2123,14 +2257,20 @@ void update_peak_state(PeakState &st, const PeakMeasurement &data)
         st.scene_avg_pq = scene_avg_pq;
         st.scene_max_pq = scene_max_pq;
         st.max_y_pq = max_y_pq;
-    } else
+    }
+    else
     {
         const float epsilon = 1.0f / PQ_MAX;
-        if (fabsf(avg_pq - st.avg_pq) < epsilon) avg_pq = st.avg_pq;
-        if (fabsf(max_pq - st.max_pq) < epsilon) max_pq = st.max_pq;
-        if (fabsf(scene_avg_pq - st.scene_avg_pq) < epsilon) scene_avg_pq = st.scene_avg_pq;
-        if (fabsf(scene_max_pq - st.scene_max_pq) < epsilon) scene_max_pq = st.scene_max_pq;
-        if (fabsf(max_y_pq - st.max_y_pq) < epsilon) max_y_pq = st.max_y_pq;
+        if (fabsf(avg_pq - st.avg_pq) < epsilon)
+            avg_pq = st.avg_pq;
+        if (fabsf(max_pq - st.max_pq) < epsilon)
+            max_pq = st.max_pq;
+        if (fabsf(scene_avg_pq - st.scene_avg_pq) < epsilon)
+            scene_avg_pq = st.scene_avg_pq;
+        if (fabsf(scene_max_pq - st.scene_max_pq) < epsilon)
+            scene_max_pq = st.scene_max_pq;
+        if (fabsf(max_y_pq - st.max_y_pq) < epsilon)
+            max_y_pq = st.max_y_pq;
     }
 
     const float coeff = iir_coeff(params.smoothing_period);
@@ -2159,33 +2299,36 @@ void update_peak_state(PeakState &st, const PeakMeasurement &data)
 //*****************************************************************************
 // Per-frame pipeline parameters (everything the 3D LUT depends on)
 //*****************************************************************************
-enum { TONE_LUT_SIZE = 256 };
+enum
+{
+    TONE_LUT_SIZE = 256
+};
 
 struct FrameParams
 {
     // linearization of the source
     int32_t transfer;
     float hlg_max, hlg_gamma, hlg_lift;
-    float luma_src[3];          // container luma coefficients (HLG OOTF)
+    float luma_src[3]; // container luma coefficients (HLG OOTF)
     // tone mapping space (mastering primaries or container)
     int32_t use_mast_space;
-    Mat3 space_mat;            // container -> mastering
-    Mat3 rgb2lms;              // of the tone mapping space
-    Mat3 lms2rgb_src;          // of the tone mapping space
-    Mat3 lms2rgb_out;          // LMS -> target RGB (includes the saturation fast path)
-    Mat3 fast_mat;             // container RGB -> target RGB, if neither tone nor gamut mapping
+    Mat3 space_mat;   // container -> mastering
+    Mat3 rgb2lms;     // of the tone mapping space
+    Mat3 lms2rgb_src; // of the tone mapping space
+    Mat3 lms2rgb_out; // LMS -> target RGB (includes the saturation fast path)
+    Mat3 fast_mat;    // container RGB -> target RGB, if neither tone nor gamut mapping
     // mastering peak soft clip
     float mclip, m_norm;
     // tone mapping
     int32_t need_tone_map;
-    int32_t tone_mode;          // 0: LUT, 1: clip, 2: linear (libplacebo's exact GLSL fast paths)
+    int32_t tone_mode; // 0: LUT, 1: clip, 2: linear (libplacebo's exact GLSL fast paths)
     float lin_a, lin_b, lin_c, lin_d;
     float tone_lut[TONE_LUT_SIZE];
     float in_min, in_max, out_min, out_max;
     float flare, knee_in, inv_knee_gain, film, exposure;
     // gamut mapping
     int32_t need_gamut_map;
-    const void *gamut_lut;      // identity of the gamut LUT
+    const void *gamut_lut; // identity of the gamut LUT
     float g_min_luma, g_max_luma;
     // BT.1886 output
     float dst_a_inv, dst_b;
@@ -2200,7 +2343,8 @@ inline float toneMapLut(const FrameParams &fp, float x)
     float t = (x - fp.in_min) / (fp.in_max - fp.in_min);
     t = clampf(t, 0.0f, 1.0f) * (TONE_LUT_SIZE - 1);
     int i = (int)t;
-    if (i > TONE_LUT_SIZE - 2) i = TONE_LUT_SIZE - 2;
+    if (i > TONE_LUT_SIZE - 2)
+        i = TONE_LUT_SIZE - 2;
     return mixf(fp.tone_lut[i], fp.tone_lut[i + 1], t - i);
 }
 
@@ -2210,7 +2354,8 @@ bool frameParamsClose(const FrameParams &now, const FrameParams &built)
 {
     FrameParams a = now, b = built;
     // compare the static part bitwise
-    memset(a.tone_lut, 0, sizeof(a.tone_lut)); memset(b.tone_lut, 0, sizeof(b.tone_lut));
+    memset(a.tone_lut, 0, sizeof(a.tone_lut));
+    memset(b.tone_lut, 0, sizeof(b.tone_lut));
     a.in_min = b.in_min = a.in_max = b.in_max = a.out_min = b.out_min = a.out_max = b.out_max = 0;
     a.flare = b.flare = a.knee_in = b.knee_in = a.inv_knee_gain = b.inv_knee_gain = a.exposure = b.exposure = 0;
     a.mclip = b.mclip = a.m_norm = b.m_norm = 0;
@@ -2225,9 +2370,9 @@ bool frameParamsClose(const FrameParams &now, const FrameParams &built)
         fabsf(now.out_min - built.out_min) > tolPq || fabsf(now.out_max - built.out_max) > tolPq)
         return false;
     const float rel[][2] = {
-        { now.flare, built.flare }, { now.knee_in, built.knee_in }, { now.inv_knee_gain, built.inv_knee_gain },
-        { now.exposure, built.exposure }, { now.m_norm, built.m_norm },
-        { now.lin_a, built.lin_a }, { now.lin_b, built.lin_b }, { now.lin_c, built.lin_c }, { now.lin_d, built.lin_d } };
+        {now.flare, built.flare},       {now.knee_in, built.knee_in}, {now.inv_knee_gain, built.inv_knee_gain},
+        {now.exposure, built.exposure}, {now.m_norm, built.m_norm},   {now.lin_a, built.lin_a},
+        {now.lin_b, built.lin_b},       {now.lin_c, built.lin_c},     {now.lin_d, built.lin_d}};
     for (size_t i = 0; i < sizeof(rel) / sizeof(rel[0]); i++)
         if (fabsf(rel[i][0] - rel[i][1]) > tolRel * fmax2(fabsf(rel[i][0]), fabsf(rel[i][1])))
             return false;
@@ -2249,8 +2394,11 @@ inline void linearizeSource(const FrameParams &fp, const float *e, float *rgb)
         }
         float luma = fp.luma_src[0] * rgb[0] + fp.luma_src[1] * rgb[1] + fp.luma_src[2] * rgb[2];
         float g = luma > 0.0f ? fp.hlg_max * powf(luma, fp.hlg_gamma - 1) : 0.0f;
-        rgb[0] *= g; rgb[1] *= g; rgb[2] *= g;
-    } else
+        rgb[0] *= g;
+        rgb[1] *= g;
+        rgb[2] *= g;
+    }
+    else
     {
         for (int k = 0; k < 3; k++)
             rgb[k] = fast_pq_eotf(e[k]) * (10000.0f / SDR_WHITE);
@@ -2275,7 +2423,8 @@ void evalPixel(const FrameParams &fp, const float *gamutLut, const float *e, flo
     if (!fp.need_tone_map && !fp.need_gamut_map)
     {
         fp.fast_mat.apply(rgb, rgb);
-    } else
+    }
+    else
     {
         if (fp.use_mast_space)
             fp.space_mat.apply(rgb, rgb);
@@ -2363,20 +2512,30 @@ Primaries primariesFromAdm(ADM_colorPrimaries p, bool hdr)
 {
     switch (p)
     {
-        case ADM_COL_PRI_BT709:     return PRIM_BT709;
-        case ADM_COL_PRI_BT470M:    return PRIM_BT470M;
-        case ADM_COL_PRI_BT470BG:   return PRIM_BT601_625;
-        case ADM_COL_PRI_SMPTE170M:
-        case ADM_COL_PRI_SMPTE240M: return PRIM_BT601_525;
-        case ADM_COL_PRI_FILM:      return PRIM_FILM_C;
-        case ADM_COL_PRI_BT2020:    return PRIM_BT2020;
-        case ADM_COL_PRI_SMPTE428:  return PRIM_CIE1931;
-        case ADM_COL_PRI_SMPTE431:  return PRIM_DCI_P3;
-        case ADM_COL_PRI_SMPTE432:  return PRIM_DISPLAY_P3;
-        case ADM_COL_PRI_EBU3213:   return PRIM_EBU3213;
-        default:
-            // HDR video in an unknown container gamut is BT.2020 in practice
-            return hdr ? PRIM_BT2020 : PRIM_BT709;
+    case ADM_COL_PRI_BT709:
+        return PRIM_BT709;
+    case ADM_COL_PRI_BT470M:
+        return PRIM_BT470M;
+    case ADM_COL_PRI_BT470BG:
+        return PRIM_BT601_625;
+    case ADM_COL_PRI_SMPTE170M:
+    case ADM_COL_PRI_SMPTE240M:
+        return PRIM_BT601_525;
+    case ADM_COL_PRI_FILM:
+        return PRIM_FILM_C;
+    case ADM_COL_PRI_BT2020:
+        return PRIM_BT2020;
+    case ADM_COL_PRI_SMPTE428:
+        return PRIM_CIE1931;
+    case ADM_COL_PRI_SMPTE431:
+        return PRIM_DCI_P3;
+    case ADM_COL_PRI_SMPTE432:
+        return PRIM_DISPLAY_P3;
+    case ADM_COL_PRI_EBU3213:
+        return PRIM_EBU3213;
+    default:
+        // HDR video in an unknown container gamut is BT.2020 in practice
+        return hdr ? PRIM_BT2020 : PRIM_BT709;
     }
 }
 
@@ -2385,12 +2544,27 @@ void matrixCoeffsFromAdm(ADM_colorSpace cs, float *kr, float *kb)
 {
     switch (cs)
     {
-        case ADM_COL_SPC_BT709:     *kr = 0.2126f; *kb = 0.0722f; break;
-        case ADM_COL_SPC_BT470BG:
-        case ADM_COL_SPC_SMPTE170M: *kr = 0.2990f; *kb = 0.1140f; break;
-        case ADM_COL_SPC_SMPTE240M: *kr = 0.2120f; *kb = 0.0870f; break;
-        case ADM_COL_SPC_FCC:       *kr = 0.3000f; *kb = 0.1100f; break;
-        default:                    *kr = 0.2627f; *kb = 0.0593f; break; // BT.2020 NCL
+    case ADM_COL_SPC_BT709:
+        *kr = 0.2126f;
+        *kb = 0.0722f;
+        break;
+    case ADM_COL_SPC_BT470BG:
+    case ADM_COL_SPC_SMPTE170M:
+        *kr = 0.2990f;
+        *kb = 0.1140f;
+        break;
+    case ADM_COL_SPC_SMPTE240M:
+        *kr = 0.2120f;
+        *kb = 0.0870f;
+        break;
+    case ADM_COL_SPC_FCC:
+        *kr = 0.3000f;
+        *kb = 0.1100f;
+        break;
+    default:
+        *kr = 0.2627f;
+        *kb = 0.0593f;
+        break; // BT.2020 NCL
     }
 }
 
@@ -2423,10 +2597,14 @@ void hdrMetadataFromAdm(const ADM_HDR_Info &in, HdrMetadata &out)
     if (primOk)
     {
         Primaries p;
-        p.red.x   = in.primaries[0][0]; p.red.y   = in.primaries[0][1];
-        p.green.x = in.primaries[1][0]; p.green.y = in.primaries[1][1];
-        p.blue.x  = in.primaries[2][0]; p.blue.y  = in.primaries[2][1];
-        p.white.x = in.whitePoint[0];   p.white.y = in.whitePoint[1];
+        p.red.x = in.primaries[0][0];
+        p.red.y = in.primaries[0][1];
+        p.green.x = in.primaries[1][0];
+        p.green.y = in.primaries[1][1];
+        p.blue.x = in.primaries[2][0];
+        p.blue.y = in.primaries[2][1];
+        p.white.x = in.whitePoint[0];
+        p.white.y = in.whitePoint[1];
         if (primaries_valid(p))
             out.prim = p;
     }
@@ -2445,8 +2623,8 @@ void hdrMetadataFromAdm(const ADM_HDR_Info &in, HdrMetadata &out)
         for (int i = 0; i < 3; i++)
             if (!out.scene_max[i])
                 out.scene_max[i] = scene_max_hist;
-        if (in.hdr10PlusAppVersion == 1 && n == 9 &&
-            in.percentilePercentage[1] == 5 && in.percentilePercentage[2] == 10)
+        if (in.hdr10PlusAppVersion == 1 && n == 9 && in.percentilePercentage[1] == 5 &&
+            in.percentilePercentage[2] == 10)
         {
             const float v1 = finiteOrZero(in.percentileMaxRGB[1]);
             if (v1 > 1e-6f)
@@ -2467,8 +2645,10 @@ void hdrMetadataFromAdm(const ADM_HDR_Info &in, HdrMetadata &out)
             out.ootf.knee_x = finiteOrZero(in.kneePoint[0]);
             out.ootf.knee_y = finiteOrZero(in.kneePoint[1]);
             int na = in.numBezierAnchors;
-            if (na > 15) na = 15;
-            if (na < 0) na = 0;
+            if (na > 15)
+                na = 15;
+            if (na < 0)
+                na = 0;
             for (int i = 0; i < na; i++)
                 out.ootf.anchors[i] = finiteOrZero(in.bezierCurveAnchors[i]);
             out.ootf.num_anchors = na;
@@ -2497,15 +2677,15 @@ void hdrMetadataFromAdm(const ADM_HDR_Info &in, HdrMetadata &out)
 //------------------------------------------------------------------------------
 enum ChromaUpsampling
 {
-    CHROMA_LANCZOS = 0,         // Lanczos-3 (mpv's default cscale), 6 taps
-    CHROMA_BILINEAR             // 2 taps
+    CHROMA_LANCZOS = 0, // Lanczos-3 (mpv's default cscale), 6 taps
+    CHROMA_BILINEAR     // 2 taps
 };
 
 struct SourceReader
 {
-    bool native;                // 4:2:0 read directly, else YUV444P16 planes
-    bool simd;                  // use the SIMD paths
-    int upsampling;             // chroma upsampling of native 4:2:0, ChromaUpsampling
+    bool native;    // 4:2:0 read directly, else YUV444P16 planes
+    bool simd;      // use the SIMD paths
+    int upsampling; // chroma upsampling of native 4:2:0, ChromaUpsampling
     const uint8_t *src[3];
     int stride[3];
     const uint16_t *plane[3];
@@ -2515,7 +2695,7 @@ struct SourceReader
     float yScale, yOffset, cScale, cOffset;
     int hBase[2], vBase[2];
     float hW[2][6], vW[2][6];
-    float crR, cbG, crG, cbB;   // YCbCr -> R'G'B'
+    float crR, cbG, crG, cbB; // YCbCr -> R'G'B'
 };
 
 /// Chroma upsampling of 4:2:0, 2x per axis: two fixed phases per axis. Lanczos-3 (mpv's default cscale)
@@ -2528,9 +2708,13 @@ void setupChromaUpsampling(SourceReader &r, uint32_t w, uint32_t h, int chromaLo
     r.cwN = (int)(w + 1) / 2;
     r.chN = (int)(h + 1) / 2;
     // chroma sample position, in luma pixels
-    float xoff = (chromaLoc == ADM_CHROMA_LOC_CENTER || chromaLoc == ADM_CHROMA_LOC_TOP || chromaLoc == ADM_CHROMA_LOC_BOTTOM) ? 0.5f : 0.0f;
-    float yoff = (chromaLoc == ADM_CHROMA_LOC_TOPLEFT || chromaLoc == ADM_CHROMA_LOC_TOP) ? 0.0f :
-                 (chromaLoc == ADM_CHROMA_LOC_BOTTOMLEFT || chromaLoc == ADM_CHROMA_LOC_BOTTOM) ? 1.0f : 0.5f;
+    float xoff =
+        (chromaLoc == ADM_CHROMA_LOC_CENTER || chromaLoc == ADM_CHROMA_LOC_TOP || chromaLoc == ADM_CHROMA_LOC_BOTTOM)
+            ? 0.5f
+            : 0.0f;
+    float yoff = (chromaLoc == ADM_CHROMA_LOC_TOPLEFT || chromaLoc == ADM_CHROMA_LOC_TOP)         ? 0.0f
+                 : (chromaLoc == ADM_CHROMA_LOC_BOTTOMLEFT || chromaLoc == ADM_CHROMA_LOC_BOTTOM) ? 1.0f
+                                                                                                  : 0.5f;
     for (int axis = 0; axis < 2; axis++)
     {
         float off = axis ? yoff : xoff;
@@ -2634,10 +2818,16 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
                 {
                     __m128i a = _mm_loadu_si128((const __m128i *)(pu + i0));
                     __m128i b = _mm_loadu_si128((const __m128i *)(pv + i0));
-                    _mm_storeu_ps(tu + i0, _mm_add_ps(_mm_loadu_ps(tu + i0), _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(a, zero)), vw)));
-                    _mm_storeu_ps(tu + i0 + 4, _mm_add_ps(_mm_loadu_ps(tu + i0 + 4), _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(a, zero)), vw)));
-                    _mm_storeu_ps(tv + i0, _mm_add_ps(_mm_loadu_ps(tv + i0), _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(b, zero)), vw)));
-                    _mm_storeu_ps(tv + i0 + 4, _mm_add_ps(_mm_loadu_ps(tv + i0 + 4), _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(b, zero)), vw)));
+                    _mm_storeu_ps(tu + i0, _mm_add_ps(_mm_loadu_ps(tu + i0),
+                                                      _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(a, zero)), vw)));
+                    _mm_storeu_ps(tu + i0 + 4,
+                                  _mm_add_ps(_mm_loadu_ps(tu + i0 + 4),
+                                             _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(a, zero)), vw)));
+                    _mm_storeu_ps(tv + i0, _mm_add_ps(_mm_loadu_ps(tv + i0),
+                                                      _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(b, zero)), vw)));
+                    _mm_storeu_ps(tv + i0 + 4,
+                                  _mm_add_ps(_mm_loadu_ps(tv + i0 + 4),
+                                             _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpackhi_epi16(b, zero)), vw)));
                 }
             }
 #endif // ADM_CPU_X86
@@ -2650,8 +2840,10 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
         }
         for (int k = 1; k <= 4; k++) // replicate the edges for the horizontal taps
         {
-            tu[-k] = tu[0]; tu[cwN - 1 + k] = tu[cwN - 1];
-            tv[-k] = tv[0]; tv[cwN - 1 + k] = tv[cwN - 1];
+            tu[-k] = tu[0];
+            tu[cwN - 1 + k] = tu[cwN - 1];
+            tv[-k] = tv[0];
+            tv[cwN - 1 + k] = tv[cwN - 1];
         }
         if (c.upsampling == CHROMA_BILINEAR)
         {
@@ -2692,7 +2884,8 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
                 const float *a = tu + k + b0, *b = tv + k + b0;
                 U[x] = h00 * a[0] + h01 * a[1] + cOffset;
                 V[x] = h00 * b[0] + h01 * b[1] + cOffset;
-                a = tu + k + b1; b = tv + k + b1;
+                a = tu + k + b1;
+                b = tv + k + b1;
                 U[x + 1] = h10 * a[0] + h11 * a[1] + cOffset;
                 V[x + 1] = h10 * b[0] + h11 * b[1] + cOffset;
             }
@@ -2717,10 +2910,10 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
         if (c.simd)
         {
             // 4 even and 4 odd outputs at a time, interleaved into 8 consecutive pixels
-            const __m128 e0 = _mm_set1_ps(h00), e1 = _mm_set1_ps(h01), e2 = _mm_set1_ps(h02),
-                         e3 = _mm_set1_ps(h03), e4 = _mm_set1_ps(h04), e5 = _mm_set1_ps(h05);
-            const __m128 o0 = _mm_set1_ps(h10), o1 = _mm_set1_ps(h11), o2 = _mm_set1_ps(h12),
-                         o3 = _mm_set1_ps(h13), o4 = _mm_set1_ps(h14), o5 = _mm_set1_ps(h15);
+            const __m128 e0 = _mm_set1_ps(h00), e1 = _mm_set1_ps(h01), e2 = _mm_set1_ps(h02), e3 = _mm_set1_ps(h03),
+                         e4 = _mm_set1_ps(h04), e5 = _mm_set1_ps(h05);
+            const __m128 o0 = _mm_set1_ps(h10), o1 = _mm_set1_ps(h11), o2 = _mm_set1_ps(h12), o3 = _mm_set1_ps(h13),
+                         o4 = _mm_set1_ps(h14), o5 = _mm_set1_ps(h15);
             const __m128 off = _mm_set1_ps(cOffset);
             for (; xs + 8 <= w; xs += 8)
             {
@@ -2756,7 +2949,8 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
             const float *a = tu + k + b0, *b = tv + k + b0;
             U[x] = h00 * a[0] + h01 * a[1] + h02 * a[2] + h03 * a[3] + h04 * a[4] + h05 * a[5] + cOffset;
             V[x] = h00 * b[0] + h01 * b[1] + h02 * b[2] + h03 * b[3] + h04 * b[4] + h05 * b[5] + cOffset;
-            a = tu + k + b1; b = tv + k + b1;
+            a = tu + k + b1;
+            b = tv + k + b1;
             U[x + 1] = h10 * a[0] + h11 * a[1] + h12 * a[2] + h13 * a[3] + h14 * a[4] + h15 * a[5] + cOffset;
             V[x + 1] = h10 * b[0] + h11 * b[1] + h12 * b[2] + h13 * b[3] + h14 * b[4] + h15 * b[5] + cOffset;
         }
@@ -2768,7 +2962,8 @@ void readSourceRow(const SourceReader &c, uint32_t y, float *Y, float *U, float 
             U[x] = h00 * a[0] + h01 * a[1] + h02 * a[2] + h03 * a[3] + h04 * a[4] + h05 * a[5] + cOffset;
             V[x] = h00 * b[0] + h01 * b[1] + h02 * b[2] + h03 * b[3] + h04 * b[4] + h05 * b[5] + cOffset;
         }
-    } else
+    }
+    else
     {
         const uint16_t *py = c.plane[0] + (size_t)y * c.planeStride;
         const uint16_t *pu = c.plane[1] + (size_t)y * c.planeStride;
@@ -2822,7 +3017,10 @@ struct Lut3D
     int cornerOff[8][2]; // [order case] -> offsets of the 2nd and 3rd corner
 };
 
-enum { LUT3D_NODE = 4 }; // floats per node: R', G', B', padding
+enum
+{
+    LUT3D_NODE = 4
+}; // floats per node: R', G', B', padding
 
 void lut3dSetup(Lut3D &l, const float *lut, int N, bool simd)
 {
@@ -2830,19 +3028,51 @@ void lut3dSetup(Lut3D &l, const float *lut, int N, bool simd)
     l.lut = lut;
     l.N = N;
     l.scaleN = (float)(N - 1);
-    l.sB = LUT3D_NODE; l.sG = N * LUT3D_NODE; l.sR = N * N * LUT3D_NODE;
-    const int off[3] = { l.sR, l.sG, l.sB };
+    l.sB = LUT3D_NODE;
+    l.sG = N * LUT3D_NODE;
+    l.sR = N * N * LUT3D_NODE;
+    const int off[3] = {l.sR, l.sG, l.sB};
     for (int c = 0; c < 8; c++)
     {
         // c: bit0 = r>=g, bit1 = g>=b, bit2 = r>=b
         bool rg = c & 1, gb = c & 2, rb = c & 4;
         int order[3]; // channel indices from largest to smallest fraction
-        if (rg && gb)        { order[0] = 0; order[1] = 1; order[2] = 2; }
-        else if (rg && rb)   { order[0] = 0; order[1] = 2; order[2] = 1; }
-        else if (rg)         { order[0] = 2; order[1] = 0; order[2] = 1; }
-        else if (!gb && !rb) { order[0] = 2; order[1] = 1; order[2] = 0; }
-        else if (gb && !rb)  { order[0] = 1; order[1] = 2; order[2] = 0; }
-        else                 { order[0] = 1; order[1] = 0; order[2] = 2; }
+        if (rg && gb)
+        {
+            order[0] = 0;
+            order[1] = 1;
+            order[2] = 2;
+        }
+        else if (rg && rb)
+        {
+            order[0] = 0;
+            order[1] = 2;
+            order[2] = 1;
+        }
+        else if (rg)
+        {
+            order[0] = 2;
+            order[1] = 0;
+            order[2] = 1;
+        }
+        else if (!gb && !rb)
+        {
+            order[0] = 2;
+            order[1] = 1;
+            order[2] = 0;
+        }
+        else if (gb && !rb)
+        {
+            order[0] = 1;
+            order[1] = 2;
+            order[2] = 0;
+        }
+        else
+        {
+            order[0] = 1;
+            order[1] = 0;
+            order[2] = 2;
+        }
         l.cornerOff[c][0] = off[order[0]];
         l.cornerOff[c][1] = off[order[0]] + off[order[1]];
     }
@@ -2897,8 +3127,8 @@ inline void lut3dLookup(const Lut3D &l, const float *e, float *o)
 #ifdef ADM_CPU_X86
 /// Weighted sum of the 4 tetrahedron corners of lane k (weights broadcast from the registers)
 template <int k>
-inline __m128 lut3dCorners(const Lut3D &l, const int32_t *ofs, const int32_t *cs, int cor111,
-                           __m128 w0, __m128 w1, __m128 w2, __m128 w3)
+inline __m128 lut3dCorners(const Lut3D &l, const int32_t *ofs, const int32_t *cs, int cor111, __m128 w0, __m128 w1,
+                           __m128 w2, __m128 w3)
 {
     const float *c000 = l.lut + ofs[k];
     const int *co = l.cornerOff[cs[k]];
@@ -2918,8 +3148,8 @@ inline __m128 lut3dCorners(const Lut3D &l, const int32_t *ofs, const int32_t *cs
 
 /// Source row (normalized Y'CbCr) -> R'G'B' -> 3D LUT -> clamp -> BT.709 Y'CbCr.
 /// The outputs may be the input buffers (each group is read before it is written).
-void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float *U, const float *V,
-            float *oY, float *oCb, float *oCr, uint32_t w)
+void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float *U, const float *V, float *oY,
+            float *oCb, float *oCr, uint32_t w)
 {
     uint32_t x = 0;
 #ifdef ADM_CPU_HAS_SIMD
@@ -2927,7 +3157,8 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
     if (l.simd)
     {
         const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f);
-        const __m128 crR = _mm_set1_ps(rd.crR), cbG = _mm_set1_ps(rd.cbG), crG = _mm_set1_ps(rd.crG), cbB = _mm_set1_ps(rd.cbB);
+        const __m128 crR = _mm_set1_ps(rd.crR), cbG = _mm_set1_ps(rd.cbG), crG = _mm_set1_ps(rd.crG),
+                     cbB = _mm_set1_ps(rd.cbB);
         const __m128 scale = _mm_set1_ps(l.scaleN), nm2 = _mm_set1_ps((float)(l.N - 2));
         const __m128 sR = _mm_set1_ps((float)l.sR), sG = _mm_set1_ps((float)l.sG), sB = _mm_set1_ps((float)l.sB);
         const __m128i bit1 = _mm_set1_epi32(1), bit2 = _mm_set1_epi32(2), bit4 = _mm_set1_epi32(4);
@@ -2941,7 +3172,8 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
             const __m128 vy = _mm_loadu_ps(Y + x), vu = _mm_loadu_ps(U + x), vv = _mm_loadu_ps(V + x);
             // LUT coordinates in [0,1]
             const __m128 er = _mm_min_ps(_mm_max_ps(_mm_add_ps(vy, _mm_mul_ps(crR, vv)), zero), one);
-            const __m128 eg = _mm_min_ps(_mm_max_ps(_mm_add_ps(_mm_add_ps(vy, _mm_mul_ps(cbG, vu)), _mm_mul_ps(crG, vv)), zero), one);
+            const __m128 eg =
+                _mm_min_ps(_mm_max_ps(_mm_add_ps(_mm_add_ps(vy, _mm_mul_ps(cbG, vu)), _mm_mul_ps(crG, vv)), zero), one);
             const __m128 eb = _mm_min_ps(_mm_max_ps(_mm_add_ps(vy, _mm_mul_ps(cbB, vu)), zero), one);
             const __m128 fr = _mm_mul_ps(er, scale), fg = _mm_mul_ps(eg, scale), fb = _mm_mul_ps(eb, scale);
             // values are >= 0: truncation is floor; clamp to N-2 before, like the C version after
@@ -2968,7 +3200,8 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
             for (int k = 0; k < 4; k++)
                 res[k] = _mm_min_ps(_mm_max_ps(res[k], zero), one);
             _MM_TRANSPOSE4_PS(res[0], res[1], res[2], res[3]); // -> R, G, B, padding
-            const __m128 oy = _mm_add_ps(_mm_add_ps(_mm_mul_ps(kr, res[0]), _mm_mul_ps(kg, res[1])), _mm_mul_ps(kb, res[2]));
+            const __m128 oy =
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(kr, res[0]), _mm_mul_ps(kg, res[1])), _mm_mul_ps(kb, res[2]));
             _mm_storeu_ps(oY + x, oy);
             _mm_storeu_ps(oCb + x, _mm_mul_ps(_mm_sub_ps(res[2], oy), icb));
             _mm_storeu_ps(oCr + x, _mm_mul_ps(_mm_sub_ps(res[0], oy), icr));
@@ -2995,19 +3228,23 @@ void mapRow(const SourceReader &rd, const Lut3D &l, const float *Y, const float 
 // 1 << wb: a blend has wb + 6 fractional bits, dithering and quantization are
 // an add and a shift.
 //------------------------------------------------------------------------------
-enum { ILUT_VBITS = 6, ILUT_MAX_N = 90 }; // node value fraction bits; node offsets (N * N * 4) must fit int16
+enum
+{
+    ILUT_VBITS = 6,
+    ILUT_MAX_N = 90
+}; // node value fraction bits; node offsets (N * N * 4) must fit int16
 
 struct ILutCtx
 {
     const int16_t *lut;
-    int      N, wb, fbits;  // fraction bits of a position and of a blend (wb + ILUT_VBITS)
-    int      codeShift;     // codes are shifted up to 16 bits before the multiply
-    uint16_t maxCode;       // codes above the nominal range are clamped
-    uint16_t mulY, mulC;    // position = ((code << codeShift) * mul >> 16) + add, clamped to [0, maxPos]
-    int16_t  addY, addC;
-    int16_t  maxPos, Nm2;
-    int      sR, sG;        // node strides in LUT elements (sB = 4)
-    int      cornerOff[8][2], cor111;
+    int N, wb, fbits;    // fraction bits of a position and of a blend (wb + ILUT_VBITS)
+    int codeShift;       // codes are shifted up to 16 bits before the multiply
+    uint16_t maxCode;    // codes above the nominal range are clamped
+    uint16_t mulY, mulC; // position = ((code << codeShift) * mul >> 16) + add, clamped to [0, maxPos]
+    int16_t addY, addC;
+    int16_t maxPos, Nm2;
+    int sR, sG; // node strides in LUT elements (sB = 4)
+    int cornerOff[8][2], cor111;
 };
 
 /// Sets up the integer lookup for the LUT l (Y'CbCr, N <= ILUT_MAX_N) and the source normalization
@@ -3027,8 +3264,8 @@ void ilutSetup(ILutCtx &c, const Lut3D &l, const int16_t *lut, int bits, float y
     c.Nm2 = (int16_t)(l.N - 2);
     // position per normalized unit, the codes are scaled by 2^codeShift
     const double unit = (double)((l.N - 1) << c.wb);
-    c.mulY = (uint16_t)std::min(65535L, lrint(yScale * unit * 65536.0 / (1 << c.codeShift)));
-    c.mulC = (uint16_t)std::min(65535L, lrint(cScale * unit * 65536.0 / (1 << c.codeShift)));
+    c.mulY = (uint16_t)(std::min)(65535L, lrint(yScale * unit * 65536.0 / (1 << c.codeShift)));
+    c.mulC = (uint16_t)(std::min)(65535L, lrint(cScale * unit * 65536.0 / (1 << c.codeShift)));
     c.addY = (int16_t)lrint(yOffset * unit);
     c.addC = (int16_t)lrint((cOffset + 0.5f) * unit);
     c.sR = l.sR;
@@ -3049,14 +3286,15 @@ inline int ilutPos(const ILutCtx &c, uint32_t code, uint32_t mul, int add)
 /// C version of one pixel: Y', Cb, Cr with fbits fractional bits
 inline void ilutPixelC(const ILutCtx &c, uint32_t cy, uint32_t cu, uint32_t cv, int32_t *out)
 {
-    const int pr = ilutPos(c, cy, c.mulY, c.addY), pg = ilutPos(c, cu, c.mulC, c.addC), pb = ilutPos(c, cv, c.mulC, c.addC);
+    const int pr = ilutPos(c, cy, c.mulY, c.addY), pg = ilutPos(c, cu, c.mulC, c.addC),
+              pb = ilutPos(c, cv, c.mulC, c.addC);
     int ir = pr >> c.wb, ig = pg >> c.wb, ib = pb >> c.wb;
     ir = ir > c.Nm2 ? c.Nm2 : ir;
     ig = ig > c.Nm2 ? c.Nm2 : ig;
     ib = ib > c.Nm2 ? c.Nm2 : ib;
     const int fr = pr - (ir << c.wb), fg = pg - (ig << c.wb), fb = pb - (ib << c.wb);
     const int cs = (fr >= fg) | ((fg >= fb) << 1) | ((fr >= fb) << 2);
-    const int mx = std::max(fr, std::max(fg, fb)), mn = std::min(fr, std::min(fg, fb));
+    const int mx = (std::max)(fr, (std::max)(fg, fb)), mn = (std::min)(fr, (std::min)(fg, fb));
     const int md = fr + fg + fb - mx - mn;
     const int w0 = (1 << c.wb) - mx, w1 = mx - md, w2 = md - mn, w3 = mn;
     const int16_t *c0 = c.lut + ir * c.sR + ig * c.sG + ib * 4;
@@ -3073,8 +3311,10 @@ inline __m128i ilutCorners(const ILutCtx &c, const int32_t *off, const int16_t *
 {
     const int16_t *c0 = c.lut + off[i];
     const int *co = c.cornerOff[cs[i]];
-    const __m128i a = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)c0), _mm_loadl_epi64((const __m128i *)(c0 + co[0])));
-    const __m128i b = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)(c0 + co[1])), _mm_loadl_epi64((const __m128i *)(c0 + c.cor111)));
+    const __m128i a =
+        _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)c0), _mm_loadl_epi64((const __m128i *)(c0 + co[0])));
+    const __m128i b = _mm_unpacklo_epi16(_mm_loadl_epi64((const __m128i *)(c0 + co[1])),
+                                         _mm_loadl_epi64((const __m128i *)(c0 + c.cor111)));
     return _mm_add_epi32(_mm_madd_epi16(a, _mm_shuffle_epi32(w01, _MM_SHUFFLE(k, k, k, k))),
                          _mm_madd_epi16(b, _mm_shuffle_epi32(w23, _MM_SHUFFLE(k, k, k, k))));
 }
@@ -3101,7 +3341,8 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
         const __m128i one = _mm_set1_epi16(1), wsum = _mm_set1_epi16((short)(1 << c.wb));
         const __m128i strRG = _mm_set1_epi32((c.sR & 0xFFFF) | (c.sG << 16));
         const __m128i lo = _mm_set1_epi8(16), hi = _mm_set1_epi8((char)235);
-        const __m128i round16 = _mm_set1_epi32(1 << (fb - 9)), bias = _mm_set1_epi32(32768), sgn16 = _mm_set1_epi16((short)0x8000);
+        const __m128i round16 = _mm_set1_epi32(1 << (fb - 9)), bias = _mm_set1_epi32(32768),
+                      sgn16 = _mm_set1_epi16((short)0x8000);
         alignas(16) int32_t off[8];
         alignas(16) int16_t cs[8];
         auto pos = [&](__m128i code, __m128i mul, __m128i add) {
@@ -3120,7 +3361,8 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
                 const __m128i v4 = _mm_loadl_epi64((const __m128i *)(pv + (x >> 1)));
                 vu = _mm_unpacklo_epi16(u4, u4);
                 vv = _mm_unpacklo_epi16(v4, v4);
-            } else
+            }
+            else
             {
                 vu = _mm_loadu_si128((const __m128i *)(pu + x));
                 vv = _mm_loadu_si128((const __m128i *)(pv + x));
@@ -3143,8 +3385,10 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
             _mm_store_si128((__m128i *)cs, k);
             // node offsets: ir * sR + ig * sG + ib * 4
             const __m128i rgLo = _mm_unpacklo_epi16(ir, ig), rgHi = _mm_unpackhi_epi16(ir, ig);
-            _mm_store_si128((__m128i *)off, _mm_add_epi32(_mm_madd_epi16(rgLo, strRG), _mm_slli_epi32(_mm_unpacklo_epi16(ib, zero), 2)));
-            _mm_store_si128((__m128i *)(off + 4), _mm_add_epi32(_mm_madd_epi16(rgHi, strRG), _mm_slli_epi32(_mm_unpackhi_epi16(ib, zero), 2)));
+            _mm_store_si128((__m128i *)off, _mm_add_epi32(_mm_madd_epi16(rgLo, strRG),
+                                                          _mm_slli_epi32(_mm_unpacklo_epi16(ib, zero), 2)));
+            _mm_store_si128((__m128i *)(off + 4), _mm_add_epi32(_mm_madd_epi16(rgHi, strRG),
+                                                                _mm_slli_epi32(_mm_unpackhi_epi16(ib, zero), 2)));
             const __m128i w01lo = _mm_unpacklo_epi16(w0, w1), w01hi = _mm_unpackhi_epi16(w0, w1);
             const __m128i w23lo = _mm_unpacklo_epi16(w2, mn), w23hi = _mm_unpackhi_epi16(w2, mn);
             __m128i r0 = ilutCorners<0>(c, off, cs, 0, w01lo, w23lo), r1 = ilutCorners<1>(c, off, cs, 1, w01lo, w23lo);
@@ -3152,9 +3396,11 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
             __m128i r4 = ilutCorners<0>(c, off, cs, 4, w01hi, w23hi), r5 = ilutCorners<1>(c, off, cs, 5, w01hi, w23hi);
             __m128i r6 = ilutCorners<2>(c, off, cs, 6, w01hi, w23hi), r7 = ilutCorners<3>(c, off, cs, 7, w01hi, w23hi);
             // transpose: Y', Cb, Cr of 4 pixels each
-            __m128 t0 = _mm_castsi128_ps(r0), t1 = _mm_castsi128_ps(r1), t2 = _mm_castsi128_ps(r2), t3 = _mm_castsi128_ps(r3);
+            __m128 t0 = _mm_castsi128_ps(r0), t1 = _mm_castsi128_ps(r1), t2 = _mm_castsi128_ps(r2),
+                   t3 = _mm_castsi128_ps(r3);
             _MM_TRANSPOSE4_PS(t0, t1, t2, t3);
-            __m128 u0 = _mm_castsi128_ps(r4), u1 = _mm_castsi128_ps(r5), u2 = _mm_castsi128_ps(r6), u3 = _mm_castsi128_ps(r7);
+            __m128 u0 = _mm_castsi128_ps(r4), u1 = _mm_castsi128_ps(r5), u2 = _mm_castsi128_ps(r6),
+                   u3 = _mm_castsi128_ps(r7);
             _MM_TRANSPOSE4_PS(u0, u1, u2, u3);
             const __m128i yA = _mm_castps_si128(t0), yB = _mm_castps_si128(u0);
             _mm_storeu_si128((__m128i *)(cb + x), _mm_castps_si128(t1));
@@ -3167,12 +3413,15 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
                 const __m128i a = _mm_sub_epi32(_mm_sra_epi32(_mm_add_epi32(yA, round16), shF16), bias);
                 const __m128i b = _mm_sub_epi32(_mm_sra_epi32(_mm_add_epi32(yB, round16), shF16), bias);
                 _mm_storeu_si128((__m128i *)(out16 + x), _mm_xor_si128(_mm_packs_epi32(a, b), sgn16));
-            } else
+            }
+            else
             {
                 const __m128i nz = _mm_loadu_si128((const __m128i *)(noise + (x & (BN_SIZE - 1)))); // 8 | 64: no wrap
                 const __m128i shN = _mm_cvtsi32_si128(fb - 12);
-                const __m128i a = _mm_sra_epi32(_mm_add_epi32(yA, _mm_sll_epi32(_mm_unpacklo_epi16(nz, zero), shN)), shF);
-                const __m128i b = _mm_sra_epi32(_mm_add_epi32(yB, _mm_sll_epi32(_mm_unpackhi_epi16(nz, zero), shN)), shF);
+                const __m128i a =
+                    _mm_sra_epi32(_mm_add_epi32(yA, _mm_sll_epi32(_mm_unpacklo_epi16(nz, zero), shN)), shF);
+                const __m128i b =
+                    _mm_sra_epi32(_mm_add_epi32(yB, _mm_sll_epi32(_mm_unpackhi_epi16(nz, zero), shN)), shF);
                 __m128i v8 = _mm_packus_epi16(_mm_packs_epi32(a, b), zero);
                 v8 = _mm_min_epu8(_mm_max_epu8(v8, lo), hi);
                 _mm_storel_epi64((__m128i *)(out8 + x), v8);
@@ -3192,7 +3441,8 @@ void mapRowInt(const ILutCtx &c, const uint16_t *py, const uint16_t *pu, const u
         {
             int32_t v = (o[0] + (1 << (fb - 9))) >> (fb - 8);
             out16[x] = (uint16_t)(v > 65535 ? 65535 : (v < 0 ? 0 : v));
-        } else
+        }
+        else
         {
             int32_t v = (o[0] + ((int32_t)noise[x & (BN_SIZE - 1)] << (fb - 12))) >> fb;
             out8[x] = (uint8_t)(v < 16 ? 16 : (v > 235 ? 235 : v));
@@ -3216,7 +3466,8 @@ void chromaOutInt(const ILutCtx &c, const int32_t *cb0, const int32_t *cr0, cons
             const int32_t v = (sv + (1 << (fb - 9))) >> (fb - 8);
             out16U[cx] = (uint16_t)(u > 65535 ? 65535 : (u < 0 ? 0 : u));
             out16V[cx] = (uint16_t)(v > 65535 ? 65535 : (v < 0 ? 0 : v));
-        } else
+        }
+        else
         {
             const int32_t u = (su + ((int32_t)noiseU[(cx + 16) & (BN_SIZE - 1)] << (fb - 12))) >> fb;
             const int32_t v = (sv + ((int32_t)noiseV[(cx + 48) & (BN_SIZE - 1)] << (fb - 12))) >> fb;
@@ -3228,8 +3479,8 @@ void chromaOutInt(const ILutCtx &c, const int32_t *cb0, const int32_t *cr0, cons
 
 /// Dither (blue noise row of 64, starting at noiseOff, a multiple of 16) and quantize to limited range 8 bit:
 /// luma scale 219, offset 16, max 235; chroma scale 224, offset 128, max 240
-void quantizeRow(const float *in, const float *noise, uint32_t noiseOff, uint8_t *out, uint32_t n,
-                 float scale, float offset, int maxCode, bool simd)
+void quantizeRow(const float *in, const float *noise, uint32_t noiseOff, uint8_t *out, uint32_t n, float scale,
+                 float offset, int maxCode, bool simd)
 {
     uint32_t x = 0;
 #ifdef ADM_CPU_HAS_SIMD
@@ -3241,10 +3492,14 @@ void quantizeRow(const float *in, const float *noise, uint32_t noiseOff, uint8_t
         for (; x + 16 <= n; x += 16)
         {
             const float *nz = noise + ((x + noiseOff) & (BN_SIZE - 1)); // 16 | 64: no wrap inside
-            __m128i i0 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x)), ko), _mm_loadu_ps(nz)));
-            __m128i i1 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 4)), ko), _mm_loadu_ps(nz + 4)));
-            __m128i i2 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 8)), ko), _mm_loadu_ps(nz + 8)));
-            __m128i i3 = _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 12)), ko), _mm_loadu_ps(nz + 12)));
+            __m128i i0 =
+                _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x)), ko), _mm_loadu_ps(nz)));
+            __m128i i1 = _mm_cvttps_epi32(
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 4)), ko), _mm_loadu_ps(nz + 4)));
+            __m128i i2 = _mm_cvttps_epi32(
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 8)), ko), _mm_loadu_ps(nz + 8)));
+            __m128i i3 = _mm_cvttps_epi32(
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(ks, _mm_loadu_ps(in + x + 12)), ko), _mm_loadu_ps(nz + 12)));
             __m128i b = _mm_packus_epi16(_mm_packs_epi32(i0, i1), _mm_packs_epi32(i2, i3));
             b = _mm_min_epu8(_mm_max_epu8(b, lo), hi);
             _mm_storeu_si128((__m128i *)(out + x), b);
@@ -3261,9 +3516,8 @@ void quantizeRow(const float *in, const float *noise, uint32_t noiseOff, uint8_t
 
 /// Chroma: 4:2:0 sited left (MPEG-2), [1 2 1]/4 horizontally on the even columns,
 /// average of the two rows, then dither and quantize to limited range 8 bit
-void chromaRow420(const float *cb0, const float *cr0, const float *cb1, const float *cr1,
-                  const float *noiseU, const float *noiseV, uint8_t *outU, uint8_t *outV,
-                  uint32_t w, uint32_t cw, bool simd)
+void chromaRow420(const float *cb0, const float *cr0, const float *cb1, const float *cr1, const float *noiseU,
+                  const float *noiseV, uint8_t *outU, uint8_t *outV, uint32_t w, uint32_t cw, bool simd)
 {
     auto one = [&](uint32_t cx) {
         uint32_t x = 2 * cx;
@@ -3299,8 +3553,10 @@ void chromaRow420(const float *cb0, const float *cr0, const float *cb1, const fl
                 const __m128 ev0 = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
                 const __m128 rt0 = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
                 const __m128 lf0 = _mm_shuffle_ps(c, d, _MM_SHUFFLE(2, 0, 2, 0));
-                a = _mm_loadu_ps(r1 + x); b = _mm_loadu_ps(r1 + x + 4);
-                c = _mm_loadu_ps(r1 + x - 1); d = _mm_loadu_ps(r1 + x + 3);
+                a = _mm_loadu_ps(r1 + x);
+                b = _mm_loadu_ps(r1 + x + 4);
+                c = _mm_loadu_ps(r1 + x - 1);
+                d = _mm_loadu_ps(r1 + x + 3);
                 const __m128 ev1 = _mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
                 const __m128 rt1 = _mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1));
                 const __m128 lf1 = _mm_shuffle_ps(c, d, _MM_SHUFFLE(2, 0, 2, 0));
@@ -3348,7 +3604,8 @@ inline void peakFromLuma(const FrameParams &fp, bool isPQ, float yv, float &luma
     {
         luma = yv;
         mrgb = fast_pq_eotf(yv);
-    } else
+    }
+    else
     {
         const float ys = hlg_oetf_inv((1 - fp.hlg_lift) * yv + fp.hlg_lift) * (1.0f / 12.0f);
         const float lin = ys > 0.0f ? fp.hlg_max * powf(ys, fp.hlg_gamma) * (SDR_WHITE / 10000.0f) : 0.0f;
@@ -3371,9 +3628,12 @@ inline void peakQuantize(float luma, float mrgb, float mpqDirect, bool hist, uin
     {
         float mpq = mpqDirect >= 0.0f ? mpqDirect : fast_pq_eotf_inv_log(mrgb);
         bin = ((int)(PQ_MAX * mpq) >> (PQ_BITS - HIST_BITS)) - HIST_BIAS;
-        if (bin < 0) bin = 0;
-        if (bin > HIST_BINS - 1) bin = HIST_BINS - 1;
-        if (y_pq == 0) bin = 0;
+        if (bin < 0)
+            bin = 0;
+        if (bin > HIST_BINS - 1)
+            bin = HIST_BINS - 1;
+        if (y_pq == 0)
+            bin = 0;
     }
 }
 
@@ -3382,25 +3642,29 @@ inline void peakQuantize(float luma, float mrgb, float mpqDirect, bool hist, uin
 /// down to 12 bits, each entry computed for the code at the centre of its step.
 /// Both values rise with the code (checked when built): the largest values of a work group are those of
 /// its largest code, and its black pixels (luma 0) are the codes up to blackCode.
-enum { LUMA_TAB_BITS = 12, LUMA_TAB_SIZE = 1 << LUMA_TAB_BITS };
+enum
+{
+    LUMA_TAB_BITS = 12,
+    LUMA_TAB_SIZE = 1 << LUMA_TAB_BITS
+};
 struct PeakLumaTable
 {
-    bool     valid;
-    int      bits;
-    bool     isPQ;
-    float    yScale, yOffset, hlg_lift, hlg_max, hlg_gamma;
-    int      shift;     // code >> shift = index
-    uint32_t maxIndex;  // codes above the nominal range: clamped, as their normalized value is
-    bool     monotonic; // y_pq and m_lin never decrease with the code
-    int32_t  blackCode; // monotonic: the largest code with y_pq == 0, -1 if none
+    bool valid;
+    int bits;
+    bool isPQ;
+    float yScale, yOffset, hlg_lift, hlg_max, hlg_gamma;
+    int shift;                 // code >> shift = index
+    uint32_t maxIndex;         // codes above the nominal range: clamped, as their normalized value is
+    bool monotonic;            // y_pq and m_lin never decrease with the code
+    int32_t blackCode;         // monotonic: the largest code with y_pq == 0, -1 if none
     uint64_t e[LUMA_TAB_SIZE]; // y_pq | m_lin << 32: a work group row (16 pixels) sums both at once
-    uint8_t  bin[LUMA_TAB_SIZE];
+    uint8_t bin[LUMA_TAB_SIZE];
 };
 
 void peakLumaTableUpdate(PeakLumaTable &t, const FrameParams &fp, bool isPQ, int bits, float yScale, float yOffset)
 {
-    if (t.valid && t.bits == bits && t.isPQ == isPQ && t.yScale == yScale && t.yOffset == yOffset
-        && (isPQ || (t.hlg_lift == fp.hlg_lift && t.hlg_max == fp.hlg_max && t.hlg_gamma == fp.hlg_gamma)))
+    if (t.valid && t.bits == bits && t.isPQ == isPQ && t.yScale == yScale && t.yOffset == yOffset &&
+        (isPQ || (t.hlg_lift == fp.hlg_lift && t.hlg_max == fp.hlg_max && t.hlg_gamma == fp.hlg_gamma)))
         return;
     static_assert(PQ_BITS <= 16 && LIN_BITS <= 16 && HIST_BINS <= 256, "peak values must fit the table");
     const int shift = bits > LUMA_TAB_BITS ? bits - LUMA_TAB_BITS : 0;
@@ -3443,8 +3707,8 @@ void peakLumaTableUpdate(PeakLumaTable &t, const FrameParams &fp, bool isPQ, int
 
 /// Largest code and count of codes above blackCode among the n codes p[0], p[step], ... (step 1 or 2).
 /// avail: samples readable from p.
-inline void lumaCodeMaxAbove(const uint16_t *p, uint32_t n, uint32_t step, uint32_t avail, int32_t blackCode,
-                             bool simd, uint32_t &maxCode, uint32_t &above)
+inline void lumaCodeMaxAbove(const uint16_t *p, uint32_t n, uint32_t step, uint32_t avail, int32_t blackCode, bool simd,
+                             uint32_t &maxCode, uint32_t &above)
 {
 #ifdef ADM_CPU_HAS_SIMD
 #ifdef ADM_CPU_X86
@@ -3492,38 +3756,38 @@ inline void lumaCodeMaxAbove(const uint16_t *p, uint32_t n, uint32_t step, uint3
 
 struct ADMToneMapperPrivate
 {
-    int             swsFlag;
-    uint32_t        srcWidth, srcHeight, dstWidth, dstHeight;
+    int swsFlag;
+    uint32_t srcWidth, srcHeight, dstWidth, dstHeight;
     ADM_pixelFormat fromPixFrmt;
-    int             threads;
+    int threads;
 
-    SwsContext      *ctxIn;     // source -> YUV444P16
-    AVFrame         *frameIn, *frameOut; // wrappers (no own buffers) for the threaded sws_scale_frame
-    SwsContext      *ctxOut;    // YUV444P16 / YUV420P16 -> YV12, only when resizing
-    int             ctxOutFmt;  // source format of ctxOut
-    uint16_t        *plane[3];  // YUV444P16 working planes
-    int             planeStride; // in samples
-    uint16_t        *outChroma[2]; // 4:2:0 processing and resizing: 16 bit output chroma planes
-    int             outChromaStride; // in samples
+    SwsContext *ctxIn;           // source -> YUV444P16
+    AVFrame *frameIn, *frameOut; // wrappers (no own buffers) for the threaded sws_scale_frame
+    SwsContext *ctxOut;          // YUV444P16 / YUV420P16 -> YV12, only when resizing
+    int ctxOutFmt;               // source format of ctxOut
+    uint16_t *plane[3];          // YUV444P16 working planes
+    int planeStride;             // in samples
+    uint16_t *outChroma[2];      // 4:2:0 processing and resizing: 16 bit output chroma planes
+    int outChromaStride;         // in samples
 
-    float           *rowBuffers; // per thread working rows (source rows, output chroma rows)
+    float *rowBuffers; // per thread working rows (source rows, output chroma rows)
 
     // 3D LUT: encoded source R'G'B' -> encoded target R'G'B' (unclamped),
     // or (fast preview) normalized source Y'CbCr -> target Y'CbCr (clamped)
-    int             lutSize;
-    bool            lutYcc;
-    float           lutMatrix[4]; // YCbCr -> R'G'B' coefficients baked into a Y'CbCr LUT
-    float           *lut3d;
-    int16_t         *lut3dInt;  // Fast preview: the Y'CbCr LUT as output codes * 64
-    int32_t         *intRows;   // Fast preview: per thread, the chroma blends of two rows
-    bool            lutValid;
-    FrameParams     lutParams;
+    int lutSize;
+    bool lutYcc;
+    float lutMatrix[4]; // YCbCr -> R'G'B' coefficients baked into a Y'CbCr LUT
+    float *lut3d;
+    int16_t *lut3dInt; // Fast preview: the Y'CbCr LUT as output codes * 64
+    int32_t *intRows;  // Fast preview: per thread, the chroma blends of two rows
+    bool lutValid;
+    FrameParams lutParams;
 
-    GamutLut        *gamutLut;
-    PeakState       peak;
-    PeakLumaTable   *peakLumaTab; // Fast preview
+    GamutLut *gamutLut;
+    PeakState peak;
+    PeakLumaTable *peakLumaTab; // Fast preview
 
-    bool            warnedMatrix;
+    bool warnedMatrix;
 };
 
 /// 3D LUT nodes per axis of the quality levels
@@ -3531,9 +3795,12 @@ static int lut3dSizeFor(uint32_t quality)
 {
     switch (quality)
     {
-        case ADM_HDR_QUALITY_FAST:     return 17; // at most ILUT_MAX_N (integer apply)
-        case ADM_HDR_QUALITY_BALANCED: return 25;
-        default:                       return 65;
+    case ADM_HDR_QUALITY_FAST:
+        return 17; // at most ILUT_MAX_N (integer apply)
+    case ADM_HDR_QUALITY_BALANCED:
+        return 25;
+    default:
+        return 65;
     }
 }
 
@@ -3541,12 +3808,9 @@ static int lut3dSizeFor(uint32_t quality)
     \fn  ADMToneMapper
     \brief Ctor
 */
-ADMToneMapper::ADMToneMapper(int sws_flag,
-            int sw, int sh,
-            int dw, int dh,
-            ADM_pixelFormat from,ADM_pixelFormat to)
+ADMToneMapper::ADMToneMapper(int sws_flag, int sw, int sh, int dw, int dh, ADM_pixelFormat from, ADM_pixelFormat to)
 {
-    ADM_assert(to==ADM_PIXFRMT_YV12);
+    ADM_assert(to == ADM_PIXFRMT_YV12);
     config = new ADMToneMapperConfig();
     priv = new ADMToneMapperPrivate;
     ADMToneMapperPrivate *p = priv;
@@ -3597,13 +3861,13 @@ ADMToneMapper::~ADMToneMapper()
     if (p->ctxOut)
         sws_freeContext(p->ctxOut);
     for (int i = 0; i < 3; i++)
-        delete [] p->plane[i];
-    delete [] p->outChroma[0];
-    delete [] p->outChroma[1];
-    delete [] p->rowBuffers;
-    delete [] p->lut3d;
-    delete [] p->lut3dInt;
-    delete [] p->intRows;
+        delete[] p->plane[i];
+    delete[] p->outChroma[0];
+    delete[] p->outChroma[1];
+    delete[] p->rowBuffers;
+    delete[] p->lut3d;
+    delete[] p->lut3dInt;
+    delete[] p->intRows;
     delete p->peakLumaTab;
     gamutLutRelease(p->gamutLut);
     delete p;
@@ -3631,7 +3895,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     const bool q420 = (quality != ADM_HDR_QUALITY_HIGH);
     const int upsampling = (quality == ADM_HDR_QUALITY_HIGH) ? CHROMA_LANCZOS : CHROMA_BILINEAR;
     const bool lumaPeakTable = (quality == ADM_HDR_QUALITY_FAST); // luma peak values from a table
-    const bool yccLut = (quality == ADM_HDR_QUALITY_FAST);       // integer apply
+    const bool yccLut = (quality == ADM_HDR_QUALITY_FAST);        // integer apply
 
     if (method == ADM_HDR_TONEMAP_DISABLED || method >= ADM_HDR_TONEMAP_NB)
         return false;
@@ -3750,12 +4014,17 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         const float k = (float)(1 << (bits - 8));
         if (fullRange)
         {
-            yScale = 1.0f / maxCode; yOffset = 0.0f;
-            cScale = 1.0f / maxCode; cOffset = -(float)(1 << (bits - 1)) / maxCode;
-        } else
+            yScale = 1.0f / maxCode;
+            yOffset = 0.0f;
+            cScale = 1.0f / maxCode;
+            cOffset = -(float)(1 << (bits - 1)) / maxCode;
+        }
+        else
         {
-            yScale = 1.0f / (k * 219.0f); yOffset = -16.0f / 219.0f;
-            cScale = 1.0f / (k * 224.0f); cOffset = -128.0f / 224.0f;
+            yScale = 1.0f / (k * 219.0f);
+            yOffset = -16.0f / 219.0f;
+            cScale = 1.0f / (k * 224.0f);
+            cOffset = -128.0f / 224.0f;
         }
     }
 
@@ -3771,9 +4040,14 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         reader.plane[i] = p->plane[i];
     }
     reader.planeStride = p->planeStride;
-    reader.yScale = yScale; reader.yOffset = yOffset;
-    reader.cScale = cScale; reader.cOffset = cOffset;
-    reader.crR = crR; reader.cbG = cbG; reader.crG = crG; reader.cbB = cbB;
+    reader.yScale = yScale;
+    reader.yOffset = yOffset;
+    reader.cScale = cScale;
+    reader.cOffset = cOffset;
+    reader.crR = crR;
+    reader.cbG = cbG;
+    reader.crG = crG;
+    reader.cbB = cbB;
 
     //--------------------------------------------------------------------------
     // Source and target color spaces
@@ -3841,11 +4115,12 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         if (method == ADM_HDR_TONEMAP_ST2094_40 && src.hdr.ootf.num_anchors)
             detect = false;
     }
-    PeakParams peakParams = { 20.0f, 1.0f, 3.0f, percentile, 1.0f };
+    PeakParams peakParams = {20.0f, 1.0f, 3.0f, percentile, 1.0f};
     if (!detect)
     {
         p->peak.reset();
-    } else
+    }
+    else
     {
         if (memcmp(&peakParams, &p->peak.params, sizeof(peakParams)))
         {
@@ -3899,7 +4174,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 memset(wgCount, 0, blocksX * sizeof(uint32_t));
                 if (useHistogram)
                     memset(wgHist, 0, (size_t)blocksX * HIST_BINS * sizeof(uint32_t));
-                const uint32_t my0 = by * WG_SIZE, my1 = std::min(my0 + WG_SIZE, mh);
+                const uint32_t my0 = by * WG_SIZE, my1 = (std::min)(my0 + WG_SIZE, mh);
                 for (uint32_t my = my0; my < my1; my++)
                 {
                     const uint32_t sy = my * decl;
@@ -3913,7 +4188,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         const uint32_t tmax = tab->maxIndex;
                         for (int bx = 0; bx < blocksX; bx++)
                         {
-                            const uint32_t mx0 = bx * WG_SIZE, mx1 = std::min(mx0 + WG_SIZE, mwl), n = mx1 - mx0;
+                            const uint32_t mx0 = bx * WG_SIZE, mx1 = (std::min)(mx0 + WG_SIZE, mwl), n = mx1 - mx0;
                             const uint16_t *pb = py + (size_t)mx0 * decl;
                             uint32_t *hb = hist ? wgHist + bx * HIST_BINS : NULL;
                             uint64_t acc = 0; // n <= 16: neither half overflows
@@ -3935,22 +4210,27 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                                 mxPq = (uint32_t)te[i];
                                 mxLin = (uint32_t)(te[i] >> 32);
                                 black = n - above;
-                            } else
+                            }
+                            else
                             {
                                 for (uint32_t k = 0; k < n; k++)
                                 {
                                     uint32_t i = (uint32_t)pb[k * decl] >> tshift;
                                     i = i > tmax ? tmax : i;
                                     const uint32_t y_pq = (uint32_t)te[i], m_lin = (uint32_t)(te[i] >> 32);
-                                    if (y_pq > mxPq) mxPq = y_pq;
-                                    if (m_lin > mxLin) mxLin = m_lin;
+                                    if (y_pq > mxPq)
+                                        mxPq = y_pq;
+                                    if (m_lin > mxLin)
+                                        mxLin = m_lin;
                                     black += (y_pq == 0);
                                 }
                             }
                             wgSum[bx] += (uint32_t)acc;
                             wgLin[bx] += acc >> 32;
-                            if (mxPq > wgMax[bx]) wgMax[bx] = mxPq;
-                            if (mxLin > wgRgb[bx]) wgRgb[bx] = mxLin;
+                            if (mxPq > wgMax[bx])
+                                wgMax[bx] = mxPq;
+                            if (mxLin > wgRgb[bx])
+                                wgRgb[bx] = mxLin;
                             wgBlack[bx] += black;
                             wgCount[bx] += n;
                         }
@@ -3971,7 +4251,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                             // PQ is monotonic: the PQ value of maxRGB is the largest encoded channel
                             if (!mast)
                                 mpqDirect = max3f(e[0], e[1], e[2]);
-                        } else
+                        }
+                        else
                         {
                             linearizeSource(fpl, e, lin);
                             for (int k = 0; k < 3; k++)
@@ -3988,10 +4269,13 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         if (hist)
                             wgHist[bx * HIST_BINS + bin]++;
                         wgSum[bx] += y_pq;
-                        if (y_pq > wgMax[bx]) wgMax[bx] = y_pq;
+                        if (y_pq > wgMax[bx])
+                            wgMax[bx] = y_pq;
                         wgLin[bx] += m_lin;
-                        if (m_lin > wgRgb[bx]) wgRgb[bx] = m_lin;
-                        if (y_pq == 0) wgBlack[bx]++;
+                        if (m_lin > wgRgb[bx])
+                            wgRgb[bx] = m_lin;
+                        if (y_pq == 0)
+                            wgBlack[bx]++;
                         wgCount[bx]++;
                     }
                 }
@@ -4011,19 +4295,26 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         acc.wg_active++;
                         acc.sum_pq += wgSum[bx] / num;
                         acc.sum_lin += wgLin[bx] / num;
-                        if (wgMax[bx] > acc.max_pq) acc.max_pq = wgMax[bx];
-                        if (wgRgb[bx] > acc.max_rgb) acc.max_rgb = wgRgb[bx];
+                        if (wgMax[bx] > acc.max_pq)
+                            acc.max_pq = wgMax[bx];
+                        if (wgRgb[bx] > acc.max_rgb)
+                            acc.max_rgb = wgRgb[bx];
                     }
                 }
             }
-            delete [] wgSum; delete [] wgLin; delete [] wgMax; delete [] wgRgb;
-            delete [] wgBlack; delete [] wgCount; delete [] wgHist;
+            delete[] wgSum;
+            delete[] wgLin;
+            delete[] wgMax;
+            delete[] wgRgb;
+            delete[] wgBlack;
+            delete[] wgCount;
+            delete[] wgHist;
         });
         PeakMeasurement total;
         total.clear();
         for (int t = 0; t < nt; t++)
             total.merge(partial[t]);
-        delete [] partial;
+        delete[] partial;
         update_peak_state(p->peak, total);
         TM_PROF("peak detect")
     }
@@ -4033,9 +4324,12 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     {
         const float scene_avg = hdr_rescale(SCALE_PQ, SCALE_NITS, p->peak.scene_avg_pq);
         const float scene_max = hdr_rescale(SCALE_PQ, SCALE_NITS, p->peak.scene_max_pq);
-        if (!src.hdr.max_pq_y) src.hdr.max_pq_y = fmin2(p->peak.max_y_pq, p->peak.max_pq);
-        if (!src.hdr.avg_pq_y) src.hdr.avg_pq_y = p->peak.avg_pq;
-        if (!src.hdr.scene_avg) src.hdr.scene_avg = scene_avg;
+        if (!src.hdr.max_pq_y)
+            src.hdr.max_pq_y = fmin2(p->peak.max_y_pq, p->peak.max_pq);
+        if (!src.hdr.avg_pq_y)
+            src.hdr.avg_pq_y = p->peak.avg_pq;
+        if (!src.hdr.scene_avg)
+            src.hdr.scene_avg = scene_avg;
         for (int i = 0; i < 3; i++)
             if (!src.hdr.scene_max[i])
                 src.hdr.scene_max[i] = scene_max;
@@ -4058,7 +4352,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         tone.output_max = tone.input_max;
     if (fabs(tone.input_min - tone.output_min) < 1e-6)
         tone.output_min = tone.input_min;
-    tone.input_min  = signal_black(tone.input_min,  tone.input_scaling);
+    tone.input_min = signal_black(tone.input_min, tone.input_scaling);
     tone.output_min = signal_black(tone.output_min, tone.output_scaling);
     tone.input_max = fmax2(tone.input_max, tone.output_max);
     {
@@ -4088,8 +4382,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
             const float t_nits = hdr_rescale(SCALE_PQ, SCALE_NITS, t_pq);
             dt_exposure = p_nits / t_nits;
             tone.output_max = t_pq;
-            tone.output_min = hdr_rescale(SCALE_NITS, SCALE_PQ,
-                                          hdr_rescale(SCALE_PQ, SCALE_NITS, out_min_phys) / dt_exposure);
+            tone.output_min =
+                hdr_rescale(SCALE_NITS, SCALE_PQ, hdr_rescale(SCALE_PQ, SCALE_NITS, out_min_phys) / dt_exposure);
         }
     }
 
@@ -4129,7 +4423,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         {
             const float measured = hdr_rescale(SCALE_PQ, SCALE_NITS, p->peak.max_y_pq);
             mclip *= 1.0f - smoothstepf(1.1f, 1.4f, measured / master_nits);
-        } else
+        }
+        else
         {
             mclip = 0.0f;
         }
@@ -4146,7 +4441,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         if (method == ADM_HDR_TONEMAP_CLIP)
         {
             fp.tone_mode = 1;
-        } else if (method == ADM_HDR_TONEMAP_LINEAR)
+        }
+        else if (method == ADM_HDR_TONEMAP_LINEAR)
         {
             const float gain = tone.constants.exposure;
             const float scale = tone.input_max - tone.input_min;
@@ -4155,7 +4451,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
             fp.lin_b = -gain / scale * tone.input_min;
             fp.lin_c = tone.output_max - tone.output_min;
             fp.lin_d = tone.output_min;
-        } else
+        }
+        else
         {
             tone_map_generate(fp.tone_lut, TONE_LUT_SIZE, tone);
         }
@@ -4170,7 +4467,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         tone_fix_constants(tc);
         float knee = tone.input_avg ? tone.input_avg : mixf(tone.input_min, tone.input_max, tc.knee_default);
         knee = clampf(knee, mixf(tone.input_min, tone.input_max, tc.knee_minimum),
-                            mixf(tone.input_min, tone.input_max, tc.knee_maximum));
+                      mixf(tone.input_min, tone.input_max, tc.knee_maximum));
         fp.knee_in = hdr_rescale(SCALE_PQ, SCALE_NITS, knee) / 10000.0f;
         const float knee_out = hdr_rescale(SCALE_PQ, SCALE_NITS, tone_map_sample(knee, tone)) / 10000.0f;
         const float knee_gain = fmax2(knee_out - fp.flare, 1e-9f) / fmax2(fp.knee_in, 1e-9f);
@@ -4196,8 +4493,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         float csp_min, csp_max;
         nominal_luma(dst, META_HDR10, SCALE_NORM, &csp_min, &csp_max, NULL);
         csp_min = signal_black(csp_min, SCALE_NORM);
-        const float lb = powf(csp_min, 1/2.4f);
-        const float lw = powf(csp_max, 1/2.4f);
+        const float lb = powf(csp_min, 1 / 2.4f);
+        const float lw = powf(csp_max, 1 / 2.4f);
         const float a = powf(lw - lb, 2.4f);
         fp.dst_a_inv = 1.0f / a;
         fp.dst_b = lb / (lw - lb);
@@ -4209,16 +4506,16 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     const int N = lut3dSizeFor(quality);
     if (N != p->lutSize)
     {
-        delete [] p->lut3d;
+        delete[] p->lut3d;
         p->lut3d = NULL;
-        delete [] p->lut3dInt;
+        delete[] p->lut3dInt;
         p->lut3dInt = NULL;
         p->lutSize = N;
         p->lutValid = false;
     }
     if (!p->lut3d)
         p->lut3d = new float[(size_t)N * N * N * LUT3D_NODE];
-    const float yccMatrix[4] = { crR, cbG, crG, cbB };
+    const float yccMatrix[4] = {crR, cbG, crG, cbB};
     if (yccLut != p->lutYcc || (yccLut && memcmp(yccMatrix, p->lutMatrix, sizeof(yccMatrix))))
         p->lutValid = false;
     if (!p->lutValid || !frameParamsClose(fp, p->lutParams))
@@ -4232,7 +4529,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 {
                     for (int b = 0; b < N; b++)
                     {
-                        float e[3] = { (float)r / (N - 1), (float)g / (N - 1), (float)b / (N - 1) };
+                        float e[3] = {(float)r / (N - 1), (float)g / (N - 1), (float)b / (N - 1)};
                         float *node = lut + (((size_t)r * N + g) * N + b) * LUT3D_NODE;
                         if (yccLut)
                         {
@@ -4242,7 +4539,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                             sourceToRGB(reader, e[0], e[1] - 0.5f, e[2] - 0.5f, rgb);
                             evalPixel(fp, glut, rgb, o);
                             encodedToYCbCr(o, node);
-                        } else
+                        }
+                        else
                         {
                             evalPixel(fp, glut, e, node);
                         }
@@ -4310,8 +4608,9 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
             const bool toPlanes = resize;
             const size_t S = w + 16;
             float *base = p->rowBuffers + (size_t)t * rowFloats;
-            float *rowY[2] = { base, base + 3 * S }, *rowU[2] = { base + S, base + 4 * S }, *rowV[2] = { base + 2 * S, base + 5 * S };
-            float *tmp = base + 6 * S;                  // 2 rows
+            float *rowY[2] = {base, base + 3 * S}, *rowU[2] = {base + S, base + 4 * S},
+                  *rowV[2] = {base + 2 * S, base + 5 * S};
+            float *tmp = base + 6 * S;                   // 2 rows
             float *sU = base + 8 * S, *sV = sU + cw + 4; // 2 * (cw + 4) <= 1 row
             const bool intPath = yccLut;
             int32_t *iRows = intPath ? p->intRows + (size_t)t * 4 * S : NULL;
@@ -4320,7 +4619,7 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 if (intPath)
                 {
                     // Fast preview, integer: source codes -> LUT positions -> tetrahedral blend -> dither
-                    int32_t *cbRow[2] = { iRows, iRows + 2 * S }, *crRow[2] = { iRows + S, iRows + 3 * S };
+                    int32_t *cbRow[2] = {iRows, iRows + 2 * S}, *crRow[2] = {iRows + S, iRows + 3 * S};
                     const uint32_t nr = (2 * cy + 1 < h) ? 2 : 1;
                     for (uint32_t r = 0; r < nr; r++)
                     {
@@ -4334,7 +4633,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                             pu = (const uint16_t *)(rd.src[1] + (size_t)cr * rd.stride[1]);
                             pv = (const uint16_t *)(rd.src[2] + (size_t)cr * rd.stride[2]);
                             cshift = 1;
-                        } else
+                        }
+                        else
                         {
                             py = rd.plane[0] + (size_t)y * rd.planeStride;
                             pu = rd.plane[1] + (size_t)y * rd.planeStride;
@@ -4344,14 +4644,16 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         // when resizing, the 16 bit luma replaces the source row in place (read before written)
                         mapRowInt(ilut, py, pu, pv, cshift, w, blueNoiseInt + (y & (BN_SIZE - 1)) * BN_SIZE,
                                   toPlanes ? NULL : dY + (size_t)y * pY,
-                                  toPlanes ? p->plane[0] + (size_t)y * p->planeStride : NULL, cbRow[r], crRow[r], lt.simd);
+                                  toPlanes ? p->plane[0] + (size_t)y * p->planeStride : NULL, cbRow[r], crRow[r],
+                                  lt.simd);
                     }
                     if (nr == 1)
                     {
                         cbRow[1] = cbRow[0];
                         crRow[1] = crRow[0];
                     }
-                    chromaOutInt(ilut, cbRow[0], crRow[0], cbRow[1], crRow[1], cw, blueNoiseInt + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
+                    chromaOutInt(ilut, cbRow[0], crRow[0], cbRow[1], crRow[1], cw,
+                                 blueNoiseInt + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
                                  blueNoiseInt + ((cy + 17) & (BN_SIZE - 1)) * BN_SIZE,
                                  toPlanes ? NULL : dU + (size_t)cy * pU, toPlanes ? NULL : dV + (size_t)cy * pV,
                                  toPlanes ? p->outChroma[0] + (size_t)cy * p->outChromaStride : NULL,
@@ -4374,7 +4676,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         uint16_t *py = p->plane[0] + (size_t)y * p->planeStride;
                         for (uint32_t x = 0; x < w; x++)
                             py[x] = (uint16_t)(clampf((219.0f * rowY[r][x] + 16.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
-                    } else
+                    }
+                    else
                     {
                         quantizeRow(rowY[r], blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, 0, dY + (size_t)y * pY, w,
                                     219.0f, 16.0f, 235, lt.simd);
@@ -4394,7 +4697,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                         pu[cx] = (uint16_t)(clampf((224.0f * sU[cx] + 128.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
                         pv[cx] = (uint16_t)(clampf((224.0f * sV[cx] + 128.0f) * 256.0f, 0.0f, 65535.0f) + 0.5f);
                     }
-                } else
+                }
+                else
                 {
                     quantizeRow(sU, blueNoise + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE, 16, dU + (size_t)cy * pU, cw,
                                 224.0f, 128.0f, 240, lt.simd);
@@ -4403,7 +4707,8 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 }
             }
         });
-    } else if (!resize)
+    }
+    else if (!resize)
     {
         //--------------------------------------------------------------------------
         // Apply, 4:4:4 processing: YCbCr -> R'G'B' -> 3D LUT (tetrahedral) -> clamp
@@ -4428,21 +4733,22 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
                 for (int r = 0; r < 2; r++)
                 {
                     uint32_t y = 2 * cy + r;
-                    if (y >= h) y = h - 1; // odd height: repeat the last row for chroma
+                    if (y >= h)
+                        y = h - 1; // odd height: repeat the last row for chroma
                     readSourceRow(rd, y, rowY, rowU, rowV, tmp);
                     float *cb = r ? cb1 : cb0, *cr = r ? cr1 : cr0;
                     mapRow(rd, lt, rowY, rowU, rowV, rowY, cb, cr, w); // output luma in place
                     if ((2 * cy + r) < h)
-                        quantizeRow(rowY, blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, 0, dY + (size_t)y * pY, w,
-                                    219.0f, 16.0f, 235, lt.simd);
+                        quantizeRow(rowY, blueNoise + (y & (BN_SIZE - 1)) * BN_SIZE, 0, dY + (size_t)y * pY, w, 219.0f,
+                                    16.0f, 235, lt.simd);
                 }
-                chromaRow420(cb0, cr0, cb1, cr1,
-                             blueNoise + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
-                             blueNoise + ((cy + 17) & (BN_SIZE - 1)) * BN_SIZE,
-                             dU + (size_t)cy * pU, dV + (size_t)cy * pV, w, cw, lt.simd);
+                chromaRow420(cb0, cr0, cb1, cr1, blueNoise + ((cy + 32) & (BN_SIZE - 1)) * BN_SIZE,
+                             blueNoise + ((cy + 17) & (BN_SIZE - 1)) * BN_SIZE, dU + (size_t)cy * pU,
+                             dV + (size_t)cy * pV, w, cw, lt.simd);
             }
         });
-    } else
+    }
+    else
     {
         // Resizing: write 16 bit 4:4:4 SDR into the working planes, let swscale scale and subsample
         runThreads(p->threads, [&](int t) {
@@ -4477,23 +4783,24 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
         }
         if (!p->ctxOut)
         {
-            p->ctxOut = sws_getContext(w, h, (AVPixelFormat)fmt,
-                                       p->dstWidth, p->dstHeight, AV_PIX_FMT_YUV420P,
+            p->ctxOut = sws_getContext(w, h, (AVPixelFormat)fmt, p->dstWidth, p->dstHeight, AV_PIX_FMT_YUV420P,
                                        p->swsFlag, NULL, NULL, NULL);
             if (!p->ctxOut)
                 return false;
             p->ctxOutFmt = fmt;
         }
-        const uint8_t *srcPl[3] = { (uint8_t *)p->plane[0], (uint8_t *)p->plane[1], (uint8_t *)p->plane[2] };
-        int srcPitch[3] = { p->planeStride * 2, p->planeStride * 2, p->planeStride * 2 };
+        const uint8_t *srcPl[3] = {(uint8_t *)p->plane[0], (uint8_t *)p->plane[1], (uint8_t *)p->plane[2]};
+        int srcPitch[3] = {p->planeStride * 2, p->planeStride * 2, p->planeStride * 2};
         if (q420)
         {
             srcPl[1] = (uint8_t *)p->outChroma[0];
             srcPl[2] = (uint8_t *)p->outChroma[1];
             srcPitch[1] = srcPitch[2] = p->outChromaStride * 2;
         }
-        uint8_t *dstData[3] = { destImage->GetWritePtr(PLANAR_Y), destImage->GetWritePtr(PLANAR_U), destImage->GetWritePtr(PLANAR_V) };
-        int dstStride[3] = { (int)destImage->GetPitch(PLANAR_Y), (int)destImage->GetPitch(PLANAR_U), (int)destImage->GetPitch(PLANAR_V) };
+        uint8_t *dstData[3] = {destImage->GetWritePtr(PLANAR_Y), destImage->GetWritePtr(PLANAR_U),
+                               destImage->GetWritePtr(PLANAR_V)};
+        int dstStride[3] = {(int)destImage->GetPitch(PLANAR_Y), (int)destImage->GetPitch(PLANAR_U),
+                            (int)destImage->GetPitch(PLANAR_V)};
         sws_scale(p->ctxOut, srcPl, srcPitch, 0, h, dstData, dstStride);
     }
 
@@ -4508,4 +4815,4 @@ bool ADMToneMapper::toneMap(ADMImage *sourceImage, ADMImage *destImage)
     destImage->_hdrInfo = ADM_HDR_Info();
     return true;
 }
-//EOF
+// EOF
