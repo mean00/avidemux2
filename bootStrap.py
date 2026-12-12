@@ -21,6 +21,17 @@ DEFAULT_INSTALL_PREFIX = "/usr"
 PACKAGES_DIR = "pkgs"
 TAIL_LINES = 30
 
+BOOTSTRAP_PRESETS: dict[str, dict[str, bool]] = {
+    "release": {"debug": False, "with_ninja": False, "enable_asan": False},
+    "debug": {"debug": True, "with_ninja": False, "enable_asan": False},
+    "release-ninja": {"debug": False, "with_ninja": True, "enable_asan": False},
+    "debug-ninja": {"debug": True, "with_ninja": True, "enable_asan": False},
+    "asan": {"debug": False, "with_ninja": False, "enable_asan": True},
+    "asan-ninja": {"debug": False, "with_ninja": True, "enable_asan": True},
+    "debug-asan": {"debug": True, "with_ninja": False, "enable_asan": True},
+    "debug-asan-ninja": {"debug": True, "with_ninja": True, "enable_asan": True},
+}
+
 
 @dataclass(frozen=True)
 class Component:
@@ -55,6 +66,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description="Bootstrap Avidemux build using CMake Presets.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            "Presets apply across all enabled layers in one go:\n"
+            "  " + ", ".join(BOOTSTRAP_PRESETS) + "\n\n"
             "The end result will be in the install folder. "
             "You can then copy it to / or whatever."
         ),
@@ -92,6 +105,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     qt_group.add_argument("--enable-qt5", action="store_const", const="qt5", dest="qt_flavor", help="Try to use Qt5 instead of Qt6")
     parser.set_defaults(qt_flavor="qt6")
 
+    parser.add_argument(
+        "--preset",
+        choices=list(BOOTSTRAP_PRESETS),
+        metavar="NAME",
+        help="Select a build preset across all layers (" + ", ".join(BOOTSTRAP_PRESETS) + ")",
+    )
+    parser.add_argument(
+        "--list-presets",
+        action="store_true",
+        help="List available build presets and exit",
+    )
     parser.add_argument("--with-system-liba52", action="store_true", help="Use system liba52 (a52dec) instead of bundled")
     parser.add_argument("--with-system-libmad", action="store_true", help="Use system libmad instead of bundled")
     parser.add_argument("--with-system-libmp4v2", action="store_true", help="Use system libmp4v2 instead of bundled")
@@ -133,6 +157,23 @@ def print_summary(args: argparse.Namespace) -> None:
     ):
         status = "will be built" if enabled else "will be skipped"
         print(f"    {name} {status}")
+
+
+def print_presets() -> None:
+    print("Available build presets (applied across all layers):")
+    for name, opts in BOOTSTRAP_PRESETS.items():
+        build_type = "Debug" if opts["debug"] else "Release"
+        gen = "Ninja" if opts["with_ninja"] else "Unix Makefiles"
+        extra = " + ASAN" if opts["enable_asan"] else ""
+        print(f"  {name:<18} - {build_type}, {gen}{extra}")
+
+
+def apply_preset(args: argparse.Namespace) -> None:
+    if not args.preset:
+        return
+    for key, val in BOOTSTRAP_PRESETS[args.preset].items():
+        if val:
+            setattr(args, key, True)
 
 
 def build_components_list(args: argparse.Namespace) -> list[Component]:
@@ -241,6 +282,13 @@ def find_packages(build_top: Path, ext: str) -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args.list_presets:
+        print_presets()
+        return 0
+    apply_preset(args)
+
+    src_top = Path(__file__).resolve().parent
+
     print_summary(args)
     print("** BootStrapping avidemux **")
 
@@ -250,7 +298,6 @@ def main(argv: list[str] | None = None) -> int:
         print("This is unsupported by FFmpeg configure.", file=sys.stderr)
         fail("build prerequisites")
 
-    src_top = Path(__file__).resolve().parent
     fakeroot_dir = build_top / "install"
     print(f'Build top dir : "{build_top}"')
     print(f'Fake installation directory : "{fakeroot_dir}"')
