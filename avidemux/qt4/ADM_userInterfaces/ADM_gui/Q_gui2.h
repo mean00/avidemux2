@@ -1,37 +1,37 @@
 #ifndef Q_gui2_h
 #define Q_gui2_h
 
-#define MKICON(x) ":/new/prefix1/pics/"#x".png"
-#define MKOSXICON(x) ":/new/prefix1/pics/"#x".icns"
+#define MKICON(x) ":/new/prefix1/pics/" #x ".png"
+#define MKOSXICON(x) ":/new/prefix1/pics/" #x ".icns"
 
-#include <vector>
-#include <QtCore/QUrl>
 #include <QSlider>
+#include <QStatusBar>
 #include <QWidget>
 #include <QtCore/QTimer>
-#include <QStatusBar>
+#include <QtCore/QUrl>
 #include <string>
+#include <vector>
 
 #include "ADM_mwNavSlider.h"
+#include "IScriptEngine.h"
 #include "T_thumbSlider.h"
-#include "ui_gui2.h"
+#include "avi_vars.h"
 #include "gui_action.hxx"
 #include "myOwnMenu.h"
-#include "IScriptEngine.h"
 #include "prefs.h"
-#include "avi_vars.h"
+#include "ui_gui2.h"
 
 #define ENABLE_EVENT_FILTER
 
-#define NAVIGATION_ACTION_LOCK_THRESHOLD	(4)
+#define NAVIGATION_ACTION_LOCK_THRESHOLD (4)
 
-#if QT_VERSION >= QT_VERSION_CHECK(5,0,0)
-    #define BROKEN_PALETTE_PROPAGATION
+#if QT_VERSION >= QT_VERSION_CHECK(5, 0, 0)
+#define BROKEN_PALETTE_PROPAGATION
 #endif
 /**
  * \class myQApplication
  * \brief make sure the checkCrash & friends are done after Qt init
- * @return 
+ * @return
  */
 extern void checkCrashFile(void);
 extern int automation(void);
@@ -42,59 +42,58 @@ extern void ADM_ExitCleanup(void);
 class myQApplication : public QApplication
 {
     Q_OBJECT
-        public:
-                virtual int exec()
-                {
-                    connect(&timer, SIGNAL(timeout()), this, SLOT(postInit()));
-                    timer.setSingleShot(true);
-                    timer.start(10);
-                    return QApplication::exec();
+  public:
+    virtual int exec()
+    {
+        connect(&timer, SIGNAL(timeout()), this, SLOT(postInit()));
+        timer.setSingleShot(true);
+        timer.start(10);
+        return QApplication::exec();
+    }
 
-                }
-                
-                virtual ~myQApplication();
-                myQApplication(int &argc, char **argv) : QApplication(argc,argv)
-                {
+    virtual ~myQApplication();
+    myQApplication(int &argc, char **argv) : QApplication(argc, argv)
+    {
 #ifdef __APPLE__
-                    ready = false;
+        ready = false;
 #endif
-                }
+    }
 #ifdef __APPLE__
-private:
-                bool ready;
-                QList<QUrl> fileOpenQueue;
-                bool event(QEvent *event) override;
-                void handleFileOpenRequests(void);
+  private:
+    bool ready;
+    QList<QUrl> fileOpenQueue;
+    bool event(QEvent *event) override;
+    void handleFileOpenRequests(void);
 #endif
-        protected:
-                QTimer timer;
-        public slots:
-                void postInit(void)
-                {
-                        ADM_info("myQApplication exec\n");
-                        ADM_info("Checking for crash...\n");
-                        checkCrashFile();
-                        if (global_argc >= 2)
-                                automation();
+  protected:
+    QTimer timer;
+  public slots:
+    void postInit(void)
+    {
+        ADM_info("myQApplication exec\n");
+        ADM_info("Checking for crash...\n");
+        checkCrashFile();
+        if (global_argc >= 2)
+            automation();
 #ifdef __APPLE__
-                        else
-                                ready = true;
-                        handleFileOpenRequests();
+        else
+            ready = true;
+        handleFileOpenRequests();
 #endif
-                }
-                void cleanup()
-                {
-                  //ADM_ExitCleanup();
-                }
+    }
+    void cleanup()
+    {
+        // ADM_ExitCleanup();
+    }
 };
 /**
  * \enum ADM_dragState
  */
 enum ADM_dragState
 {
-    dragState_Normal=0, // no drag
-    dragState_Active=1, // drag on, we process the refresh
-    dragState_HoldOff=2 // Cdrag off, we ignore the refresh
+    dragState_Normal = 0, // no drag
+    dragState_Active = 1, // drag on, we process the refresh
+    dragState_HoldOff = 2 // Cdrag off, we ignore the refresh
 };
 
 /**
@@ -104,10 +103,10 @@ class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
-public:
+  public:
     Ui_MainWindow ui;
 
-    MainWindow(const std::vector<IScriptEngine*>& scriptEngines);
+    MainWindow(const std::vector<IScriptEngine *> &scriptEngines);
     virtual ~MainWindow();
 
     void buildCustomMenu(void);
@@ -128,22 +127,26 @@ public:
     void addStatusBar(void);
     void removeStatusBar(void);
     void updateStatusBarInfo(void);
-    void updateStatusBarDisplayInfo(const char * display);
-    void updateStatusBarDecoderInfo(const char * decoder);
+    void updateStatusBarDisplayInfo(const char *display);
+    void updateStatusBarDecoderInfo(const char *decoder);
     void updateStatusBarZoomInfo(int zoom);
-    void notifyStatusBar(int level, const char * lead, const char * msg, int timeout = 2500, bool flash = true);
+    void notifyStatusBar(int level, const char *lead, const char *msg, int timeout = 2500, bool flash = true);
 
     void setLightTheme(void);
     void setDarkTheme(void);
+    void setDarkThemeB(void);
 
     static void updateCheckDone(int version, const std::string &date, const std::string &downloadLink);
     static MainWindow *mainWindowSingleton;
 
 #ifdef __APPLE__
-    void fileOpenWrapper(QList<QUrl> list) { openFiles(list); }
+    void fileOpenWrapper(QList<QUrl> list)
+    {
+        openFiles(list);
+    }
 #endif
 
-protected:
+  protected:
     QMenu *jsMenu;
     QMenu *pyMenu;
     QMenu *autoMenu;
@@ -155,25 +158,26 @@ protected:
     QAction *defaultThemeAction;
     QAction *lightThemeAction;
     QAction *darkThemeAction;
+    QAction *darkThemeBAction;
     QString defaultStyle;
 #ifdef BROKEN_PALETTE_PROPAGATION
     std::vector<QMenu *> subMenus;
 #endif
     ThumbSlider *thumbSlider;
 
-    bool     refreshCapEnabled;
+    bool refreshCapEnabled;
     uint32_t refreshCapValue;
     unsigned int actionLock;
     unsigned int busyCntr;
-    QTimer busyTimer; 
+    QTimer busyTimer;
 
-    std::vector<QAction *>ActionsAvailableWhenFileLoaded;
-    std::vector<QAction *>ActionsDisabledOnPlayback;
-    std::vector<QAction *>ActionsAlwaysAvailable;
-    std::vector<QToolButton *>ButtonsAvailableWhenFileLoaded;
-    std::vector<QToolButton *>ButtonsDisabledOnPlayback;
-    std::vector<QPushButton *>PushButtonsAvailableWhenFileLoaded;
-    std::vector<QPushButton *>PushButtonsDisabledOnPlayback;
+    std::vector<QAction *> ActionsAvailableWhenFileLoaded;
+    std::vector<QAction *> ActionsDisabledOnPlayback;
+    std::vector<QAction *> ActionsAlwaysAvailable;
+    std::vector<QToolButton *> ButtonsAvailableWhenFileLoaded;
+    std::vector<QToolButton *> ButtonsDisabledOnPlayback;
+    std::vector<QPushButton *> PushButtonsAvailableWhenFileLoaded;
+    std::vector<QPushButton *> PushButtonsDisabledOnPlayback;
 
     unsigned int navigateByTimeButtonsState;
     ADM_dragState dragState;
@@ -182,30 +186,30 @@ protected:
     Action navigateWhilePlayingAction;
     Action navigateWhilePlayingPendingAction;
     QTimer navigateWhilePlayingTimer;
-    const  std::vector<IScriptEngine*>& _scriptEngines;
+    const std::vector<IScriptEngine *> &_scriptEngines;
 
-    void addScriptDirToMenu(QMenu* scriptMenu, const QString& dir, const QStringList& fileExts, bool addShortcuts);
-    void addScriptEnginesToFileMenu(std::vector<MenuEntry>& fileMenu);
-    void addScriptShellsToToolsMenu(vector<MenuEntry>& toolMenu);
+    void addScriptDirToMenu(QMenu *scriptMenu, const QString &dir, const QStringList &fileExts, bool addShortcuts);
+    void addScriptEnginesToFileMenu(std::vector<MenuEntry> &fileMenu);
+    void addScriptShellsToToolsMenu(vector<MenuEntry> &toolMenu);
     void addScriptReferencesToHelpMenu();
-    void addSessionRestoreToRecentMenu(vector<MenuEntry>& menu);
+    void addSessionRestoreToRecentMenu(vector<MenuEntry> &menu);
     bool buildMyMenu(void);
-    bool buildMenu(QMenu *root,MenuEntry *menu, int nb);
-    void buildRecentMenu(QMenu *menu,std::vector<std::string>files, QAction **actions);
+    bool buildMenu(QMenu *root, MenuEntry *menu, int nb);
+    void buildRecentMenu(QMenu *menu, std::vector<std::string> files, QAction **actions);
     void buildActionLists(void);
     void buildButtonLists(void);
     void updateCodecWidgetControlsState(void);
     void widgetsUpdateTooltips(void);
-    void searchMenu(QAction * action,MenuEntry *menu, int nb);
+    void searchMenu(QAction *action, MenuEntry *menu, int nb);
     void searchRecentFiles(QAction *action, QAction **actionList, int firstEventId);
 #ifdef ENABLE_EVENT_FILTER
-    bool eventFilter(QObject* watched, QEvent* event);
+    bool eventFilter(QObject *watched, QEvent *event);
 #endif
-    void mousePressEvent(QMouseEvent* event);
+    void mousePressEvent(QMouseEvent *event);
     void dragEnterEvent(QDragEnterEvent *event);
     void dropEvent(QDropEvent *event);
     void openFiles(QList<QUrl>);
-    void changeEvent(QEvent* event);
+    void changeEvent(QEvent *event);
 
     void setTimeDisplaySize(void);
 
@@ -214,20 +218,20 @@ protected:
     bool blockResizing;
     bool blockZoomChanges;
     bool ignoreResizeEvent; // suppress unwanted zoom changes
-    bool actZoomCalled; // zoom was set to a pre-defined fraction by a menu action
-    int  threshold; // track how much the window was resized
+    bool actZoomCalled;     // zoom was set to a pre-defined fraction by a menu action
+    int threshold;          // track how much the window was resized
     /* allow to copy current pts to clipboard using a keyboard shortcut for convenience */
     void currentTimeToClipboard(void);
     bool dragWhilePlay;
-    
-    QStatusBar * statusBarWidget;
+
+    QStatusBar *statusBarWidget;
     QTimer statusBarTimer, statusBarFlashTimer;
-    QLabel * statusBarInfo;
-    QLabel * statusBarMessage;
+    QLabel *statusBarInfo;
+    QLabel *statusBarMessage;
     int statusBarInfo_Zoom;
     QString statusBarInfo_Display, statusBarInfo_Decoder;
 
-private slots:
+  private slots:
     void timeChanged(int);
     void timeChangeFinished(void);
     void checkChanged(int);
@@ -257,35 +261,44 @@ private slots:
     void scriptFileActionHandler(void);
     void scriptReferenceActionHandler(void);
 
-    void searchFileMenu(QAction * action);
-    void searchRecentMenu(QAction * action);
-    void searchEditMenu(QAction * action);
-    void searchVideoMenu(QAction * action);
-    void searchAudioMenu(QAction * action);
-    void searchHelpMenu(QAction * action);
-    void searchToolMenu(QAction * action);
-    void searchViewMenu(QAction * action);
-    void searchGoMenu(QAction * action);
-    void searchRecentFiles(QAction * action);
-    void searchRecentProjects(QAction * action);
-    void searchToolBar(QAction * action);
+    void searchFileMenu(QAction *action);
+    void searchRecentMenu(QAction *action);
+    void searchEditMenu(QAction *action);
+    void searchVideoMenu(QAction *action);
+    void searchAudioMenu(QAction *action);
+    void searchHelpMenu(QAction *action);
+    void searchToolMenu(QAction *action);
+    void searchViewMenu(QAction *action);
+    void searchGoMenu(QAction *action);
+    void searchRecentFiles(QAction *action);
+    void searchRecentProjects(QAction *action);
+    void searchToolBar(QAction *action);
 
     void restoreDefaultWidgetState(bool b);
     void toolbarOrientationChangedSlot(Qt::Orientation hv);
     void setDefaultThemeSlot(bool b);
     void setLightThemeSlot(bool b);
     void setDarkThemeSlot(bool b);
+    void setDarkThemeBSlot(bool b);
+
+    void pillDirectCopyClicked(bool checked);
+    void pillReencodeClicked(bool checked);
+    void pillMp4Clicked(bool checked);
+    void pillWebmClicked(bool checked);
+    void shiftMinusClicked(void);
+    void shiftPlusClicked(void);
+    void syncUiPills(void);
 
     void statusBarTimerTimeout(void);
-    
+
     void closeEvent(QCloseEvent *event)
     {
         printf("Close event!\n");
-        //QMainWindow::closeEvent(event);
+        // QMainWindow::closeEvent(event);
         sendAction(ACT_EXIT);
     }
 
-public slots:
+  public slots:
     void updateAvailableSlot(int version, std::string date, std::string url);
     void setRefreshCap(void);
     void setMenuItemsEnabledState(void);
@@ -294,11 +307,11 @@ public slots:
     void audioToggled(bool checked);
 
     void thumbSlider_valueEmitted(int value);
-    
+
     void setStatusBarEnabled(bool enabled);
 
-signals:
+  signals:
     void actionSignal(Action a);
-    void updateAvailable(int version,const std::string date,const std::string downloadLink);
+    void updateAvailable(int version, const std::string date, const std::string downloadLink);
 };
-#endif	// Q_gui2_h
+#endif // Q_gui2_h

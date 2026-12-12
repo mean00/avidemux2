@@ -80,6 +80,7 @@ using namespace std;
 #define ADM_QT_THEME_DEFAULT 0
 #define ADM_QT_THEME_LIGHT 1
 #define ADM_QT_THEME_DARK 2
+#define ADM_QT_THEME_DARK_B 3
 
 #if defined(USE_SDL) && (!defined(_WIN32) && !defined(__APPLE__))
 #define SDL_ON_LINUX
@@ -734,6 +735,31 @@ MainWindow::MainWindow(const vector<IScriptEngine *> &scriptEngines) : _scriptEn
     LIST_OF_BUTTONS
 #undef PROCESS
 
+    // Unified top bar (toolbar buttons + inline menu bar)
+    ui.topBarWidget->setAttribute(Qt::WA_StyledBackground, true);
+    this->setMenuWidget(ui.topBarWidget);
+    ui.toolBar->hide();
+
+    // Quick-toggle pills & Audio Shift steppers
+    connect(ui.pillDirectCopy, SIGNAL(clicked(bool)), this, SLOT(pillDirectCopyClicked(bool)));
+    connect(ui.pillReencode, SIGNAL(clicked(bool)), this, SLOT(pillReencodeClicked(bool)));
+    connect(ui.pillMp4, SIGNAL(clicked(bool)), this, SLOT(pillMp4Clicked(bool)));
+    connect(ui.pillWebm, SIGNAL(clicked(bool)), this, SLOT(pillWebmClicked(bool)));
+    connect(ui.toolButtonShiftMinus, SIGNAL(clicked()), this, SLOT(shiftMinusClicked()));
+    connect(ui.toolButtonShiftPlus, SIGNAL(clicked()), this, SLOT(shiftPlusClicked()));
+    connect(ui.comboBoxVideo, SIGNAL(currentIndexChanged(int)), this, SLOT(syncUiPills()));
+    connect(ui.comboBoxFormat, SIGNAL(currentIndexChanged(int)), this, SLOT(syncUiPills()));
+
+    // Go to Mark popup menu
+    QMenu *gotoMarkMenu = new QMenu(ui.toolButtonGoToMark);
+    QAction *actGoA = gotoMarkMenu->addAction(QT_TRANSLATE_NOOP("qgui2", "Go to Marker A"));
+    QAction *actGoB = gotoMarkMenu->addAction(QT_TRANSLATE_NOOP("qgui2", "Go to Marker B"));
+    QAction *actGoTime = gotoMarkMenu->addAction(QT_TRANSLATE_NOOP("qgui2", "Go to Time..."));
+    connect(actGoA, &QAction::triggered, this, [this]() { sendAction(ACT_GotoMarkA); });
+    connect(actGoB, &QAction::triggered, this, [this]() { sendAction(ACT_GotoMarkB); });
+    connect(actGoTime, &QAction::triggered, this, [this]() { sendAction(ACT_SelectTime); });
+    ui.toolButtonGoToMark->setMenu(gotoMarkMenu);
+
     // ACT_VideoCodecChanged
     connect(ui.comboBoxVideo, SIGNAL(activated(int)), this, SLOT(comboChanged(int)));
     connect(ui.comboBoxAudio, SIGNAL(activated(int)), this, SLOT(comboChanged(int)));
@@ -876,6 +902,11 @@ MainWindow::MainWindow(const vector<IScriptEngine *> &scriptEngines) : _scriptEn
     ui.menuThemes->addAction(darkThemeAction);
     connect(darkThemeAction, SIGNAL(triggered(bool)), this, SLOT(setDarkThemeSlot(bool)));
 
+    darkThemeBAction = new QAction(QT_TRANSLATE_NOOP("qgui2", "Dark Theme-B"), this);
+    darkThemeBAction->setCheckable(true);
+    ui.menuThemes->addAction(darkThemeBAction);
+    connect(darkThemeBAction, SIGNAL(triggered(bool)), this, SLOT(setDarkThemeBSlot(bool)));
+
     this->installEventFilter(this);
     slider->installEventFilter(this);
 
@@ -910,6 +941,11 @@ MainWindow::MainWindow(const vector<IScriptEngine *> &scriptEngines) : _scriptEn
     ui.selectionWidget->setTitleBarWidget(dummy2);
     ui.volumeWidget->setTitleBarWidget(dummy3);
     ui.audioMetreWidget->setTitleBarWidget(dummy4);
+
+    // Hide legacy separate bottom docks by default (integrated into navigationWidget)
+    ui.selectionWidget->hide();
+    ui.volumeWidget->hide();
+    ui.audioMetreWidget->hide();
 
     widgetsUpdateTooltips();
 
@@ -1509,10 +1545,21 @@ void MainWindow::setMenuItemsEnabledState(void)
     for (int i = 0; i < n; i++)
         ActionsAlwaysAvailable[i]->setEnabled(true);
 
-    ui.toolButtonPlay->setIcon(QIcon(MKICON(player_play)));
+    if (darkThemeBAction && darkThemeBAction->isChecked())
+        ui.toolButtonPlay->setIcon(QIcon(":/new/prefix1/pics/modern/play.png"));
+    else
+        ui.toolButtonPlay->setIcon(QIcon(MKICON(player_play)));
     ui.menuGo->actions().at(0)->setIcon(QIcon(MKICON(player_play)));
 
     ui.toolButtonDeleteSelection->setEnabled(canDelete);
+    ui.toolButtonTopUndo->setEnabled(undo);
+    ui.toolButtonTopRedo->setEnabled(redo);
+    ui.toolButtonTopCut->setEnabled(canDelete);
+    ui.toolButtonNavCut->setEnabled(canDelete);
+    ui.toolButtonTopSave->setEnabled(vid);
+    ui.toolButtonTopQuickExport->setEnabled(vid);
+    ui.pushButtonSaveExport->setEnabled(vid);
+    ui.toolButtonGoToMark->setEnabled(vid);
 
     bool haveRecentItems = false;
     if (recentFiles && recentFiles->actions().size())
@@ -1987,9 +2034,16 @@ void MainWindow::setDefaultThemeSlot(bool b)
 #ifdef _WIN32
     setTimeDisplaySize();
 #endif
+    qApp->setStyleSheet(QString());
+#ifdef USE_CUSTOM_TIME_DISPLAY_FONT
+    ui.currentTime->setFont(QFont("ADM7SEG"));
+    setTimeDisplaySize();
+#endif
     defaultThemeAction->setChecked(true);
     lightThemeAction->setChecked(false);
     darkThemeAction->setChecked(false);
+    if (darkThemeBAction)
+        darkThemeBAction->setChecked(false);
 
     QSettings *qset = qtSettingsCreate();
     if (qset)
@@ -2037,9 +2091,16 @@ void MainWindow::setLightTheme(void)
 #ifdef _WIN32
     setTimeDisplaySize();
 #endif
+    qApp->setStyleSheet(QString());
+#ifdef USE_CUSTOM_TIME_DISPLAY_FONT
+    ui.currentTime->setFont(QFont("ADM7SEG"));
+    setTimeDisplaySize();
+#endif
     defaultThemeAction->setChecked(false);
     lightThemeAction->setChecked(true);
     darkThemeAction->setChecked(false);
+    if (darkThemeBAction)
+        darkThemeBAction->setChecked(false);
 }
 
 /**
@@ -2099,9 +2160,16 @@ void MainWindow::setDarkTheme(void)
 #ifdef _WIN32
     setTimeDisplaySize();
 #endif
+    qApp->setStyleSheet(QString());
+#ifdef USE_CUSTOM_TIME_DISPLAY_FONT
+    ui.currentTime->setFont(QFont("ADM7SEG"));
+    setTimeDisplaySize();
+#endif
     defaultThemeAction->setChecked(false);
     lightThemeAction->setChecked(false);
     darkThemeAction->setChecked(true);
+    if (darkThemeBAction)
+        darkThemeBAction->setChecked(false);
 }
 
 /**
@@ -2123,6 +2191,161 @@ void MainWindow::setDarkThemeSlot(bool b)
         delete qset;
         qset = NULL;
     }
+}
+
+/**
+    \fn     setDarkThemeB
+    \brief  Set modern dark slate theme (Dark Theme-B)
+*/
+void MainWindow::setDarkThemeB(void)
+{
+    mySetStyle();
+    QPalette darkPalette;
+    darkPalette.setColor(QPalette::Window, QColor(28, 30, 36));
+    darkPalette.setColor(QPalette::WindowText, QColor(226, 230, 238));
+    darkPalette.setColor(QPalette::Base, QColor(45, 49, 59));
+    darkPalette.setColor(QPalette::AlternateBase, QColor(37, 40, 48));
+    darkPalette.setColor(QPalette::ToolTipBase, QColor(37, 40, 48));
+    darkPalette.setColor(QPalette::ToolTipText, QColor(226, 230, 238));
+    darkPalette.setColor(QPalette::Text, QColor(226, 230, 238));
+    darkPalette.setColor(QPalette::Button, QColor(52, 56, 66));
+    darkPalette.setColor(QPalette::ButtonText, QColor(226, 230, 238));
+    darkPalette.setColor(QPalette::BrightText, Qt::white);
+    darkPalette.setColor(QPalette::Link, QColor(75, 131, 195));
+    darkPalette.setColor(QPalette::Highlight, QColor(59, 110, 165));
+    darkPalette.setColor(QPalette::HighlightedText, Qt::white);
+    darkPalette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(107, 114, 128));
+    darkPalette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(107, 114, 128));
+    darkPalette.setColor(QPalette::Disabled, QPalette::Text, QColor(107, 114, 128));
+
+    qApp->setPalette(darkPalette);
+#ifdef BROKEN_PALETTE_PROPAGATION
+    PROPAGATE_PALETTE(darkPalette)
+#endif
+
+    QFile qssFile(":/new/prefix1/styles/dark_theme_b.qss");
+    if (qssFile.open(QFile::ReadOnly | QFile::Text))
+    {
+        qApp->setStyleSheet(QString::fromUtf8(qssFile.readAll()));
+        qssFile.close();
+    }
+
+    QFont timeFont = qApp->font();
+    timeFont.setStyleHint(QFont::Monospace);
+    ui.currentTime->setFont(timeFont);
+    setTimeDisplaySize();
+
+    ui.toolButtonPlay->setIcon(QIcon(":/new/prefix1/pics/modern/play.png"));
+
+    defaultThemeAction->setChecked(false);
+    lightThemeAction->setChecked(false);
+    darkThemeAction->setChecked(false);
+    if (darkThemeBAction)
+        darkThemeBAction->setChecked(true);
+}
+
+/**
+    \fn     setDarkThemeBSlot
+*/
+void MainWindow::setDarkThemeBSlot(bool b)
+{
+    UNUSED_ARG(b);
+    setDarkThemeB();
+
+    QSettings *qset = qtSettingsCreate();
+    if (qset)
+    {
+        qset->beginGroup("MainWindow");
+        qset->setValue("theme", ADM_QT_THEME_DARK_B);
+        qset->endGroup();
+        delete qset;
+        qset = NULL;
+    }
+}
+
+void MainWindow::pillDirectCopyClicked(bool checked)
+{
+    UNUSED_ARG(checked);
+    if (ui.comboBoxVideo->count() > 0 && ui.comboBoxVideo->currentIndex() != 0)
+    {
+        ui.comboBoxVideo->setCurrentIndex(0);
+        comboChanged(0);
+    }
+    syncUiPills();
+}
+
+void MainWindow::pillReencodeClicked(bool checked)
+{
+    UNUSED_ARG(checked);
+    if (ui.comboBoxVideo->currentIndex() == 0 && ui.comboBoxVideo->count() > 1)
+    {
+        ui.comboBoxVideo->setCurrentIndex(1);
+        comboChanged(1);
+    }
+    syncUiPills();
+}
+
+void MainWindow::pillMp4Clicked(bool checked)
+{
+    UNUSED_ARG(checked);
+    for (int i = 0; i < ui.comboBoxFormat->count(); i++)
+    {
+        if (ui.comboBoxFormat->itemText(i).contains("MP4", Qt::CaseInsensitive))
+        {
+            ui.comboBoxFormat->setCurrentIndex(i);
+            break;
+        }
+    }
+    syncUiPills();
+}
+
+void MainWindow::pillWebmClicked(bool checked)
+{
+    UNUSED_ARG(checked);
+    for (int i = 0; i < ui.comboBoxFormat->count(); i++)
+    {
+        if (ui.comboBoxFormat->itemText(i).contains("WebM", Qt::CaseInsensitive))
+        {
+            ui.comboBoxFormat->setCurrentIndex(i);
+            break;
+        }
+    }
+    syncUiPills();
+}
+
+void MainWindow::shiftMinusClicked(void)
+{
+    if (!ui.checkBox_TimeShift->isChecked())
+        ui.checkBox_TimeShift->setChecked(true);
+    ui.spinBox_TimeValue->setValue(ui.spinBox_TimeValue->value() - 50);
+    timeChangeFinished();
+}
+
+void MainWindow::shiftPlusClicked(void)
+{
+    if (!ui.checkBox_TimeShift->isChecked())
+        ui.checkBox_TimeShift->setChecked(true);
+    ui.spinBox_TimeValue->setValue(ui.spinBox_TimeValue->value() + 50);
+    timeChangeFinished();
+}
+
+void MainWindow::syncUiPills(void)
+{
+    bool isCopy = (ui.comboBoxVideo->currentIndex() == 0);
+    ui.pillDirectCopy->blockSignals(true);
+    ui.pillReencode->blockSignals(true);
+    ui.pillDirectCopy->setChecked(isCopy);
+    ui.pillReencode->setChecked(!isCopy);
+    ui.pillDirectCopy->blockSignals(false);
+    ui.pillReencode->blockSignals(false);
+
+    QString fmt = ui.comboBoxFormat->currentText();
+    ui.pillMp4->blockSignals(true);
+    ui.pillWebm->blockSignals(true);
+    ui.pillMp4->setChecked(fmt.contains("MP4", Qt::CaseInsensitive));
+    ui.pillWebm->setChecked(fmt.contains("WebM", Qt::CaseInsensitive));
+    ui.pillMp4->blockSignals(false);
+    ui.pillWebm->blockSignals(false);
 }
 
 /**
@@ -2763,17 +2986,30 @@ void MainWindow::updateStatusBarInfo(void)
     QString s = QString("");
     if (avifileinfo)
     {
-        s += QString(QT_TRANSLATE_NOOP("qgui2", "Input: %1x%2, %3fps  |  Decoder: %4  |  Display: %5  |  Zoom: %6%"))
+        const char *vcodec = video_body->getVideoCodec();
+        double fps = avifileinfo->fps1000 / 1000.0;
+        QString tracks = ui.TrackCountLabel->text().trimmed();
+        if (tracks.startsWith("(") && tracks.endsWith(")"))
+            tracks = tracks.mid(1, tracks.length() - 2);
+        s += QString(
+                 QT_TRANSLATE_NOOP(
+                     "qgui2", "Input: %1, %2×%3 @ %4 fps  •  Audio: %5  •  Decoder: %6  •  Renderer: %7  •  Zoom: %8%"))
+                 .arg(vcodec ? QString(vcodec) : QString("Unknown"))
                  .arg(avifileinfo->width)
                  .arg(avifileinfo->height)
-                 .arg(avifileinfo->fps1000 / 1000.0)
+                 .arg(fps, 0, 'f', 2)
+                 .arg(tracks)
                  .arg(statusBarInfo_Decoder)
                  .arg(statusBarInfo_Display)
                  .arg(statusBarInfo_Zoom);
+        ui.labelFpsBadge->setText(QString("%1 fps").arg(fps, 0, 'f', 2));
+        ui.labelResBadge->setText(QString("%1×%2").arg(avifileinfo->width).arg(avifileinfo->height));
     }
     else
     {
         s += QString(QT_TRANSLATE_NOOP("qgui2", "No file loaded"));
+        ui.labelFpsBadge->setText("-- fps");
+        ui.labelResBadge->setText("--×--");
     }
 
     if (statusBarInfo)
@@ -2975,6 +3211,9 @@ uint8_t initGUI(const vector<IScriptEngine *> &scriptEngines)
             break;
         case ADM_QT_THEME_DARK:
             mw->setDarkTheme();
+            break;
+        case ADM_QT_THEME_DARK_B:
+            mw->setDarkThemeB();
             break;
         default:
             break;
@@ -3518,18 +3757,23 @@ void UI_setMarkers(uint64_t a, uint64_t b)
     timems = (uint32_t)(a);
     ms2time(timems, &hh, &mm, &ss, &ms);
     snprintf(text, 79, "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32 ".%03" PRIu32, hh, mm, ss, ms);
-    WIDGET(pushButtonJumpToMarkerA)->setText(text);
+    QString markAText(text);
+    WIDGET(pushButtonJumpToMarkerA)->setText(markAText);
 
     timems = (uint32_t)(b);
     ms2time(timems, &hh, &mm, &ss, &ms);
     snprintf(text, 79, "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32 ".%03" PRIu32, hh, mm, ss, ms);
-    WIDGET(pushButtonJumpToMarkerB)->setText(text);
+    QString markBText(text);
+    WIDGET(pushButtonJumpToMarkerB)->setText(markBText);
 
     timems = (uint32_t)(b - a);
     ms2time(timems, &hh, &mm, &ss, &ms);
     snprintf(text, 79, "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32 ".%03" PRIu32, hh, mm, ss, ms);
-    QString duration = QString::fromUtf8(QT_TRANSLATE_NOOP("qgui2", "Selection: ")) + QString(text);
+    QString selText(text);
+    QString duration = QString::fromUtf8(QT_TRANSLATE_NOOP("qgui2", "Selection: ")) + selText;
     WIDGET(selectionDuration)->setText(duration);
+    WIDGET(labelMarkersSummary)
+        ->setText(QString("Marker A: %1  •  Marker B: %2  •  Selected: %3").arg(markAText, markBText, selText));
 
     slider->setMarkers(absoluteA, absoluteB);
 }

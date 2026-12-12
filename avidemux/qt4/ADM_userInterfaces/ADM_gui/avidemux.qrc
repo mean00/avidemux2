@@ -106,5 +106,42 @@
         <file>pics/script9@2x.png</file>
         <file>fonts/ADM7SEG.ttf</file>
         <file>sounds/notify.wav</file>
+        <file>styles/dark_theme_b.qss</file>
+        <file>pics/modern/open.png</file>
+        <file>pics/modern/open@2x.png</file>
+        <file>pics/modern/save.png</file>
+        <file>pics/modern/save@2x.png</file>
+        <file>pics/modern/export.png</file>
+        <file>pics/modern/export@2x.png</file>
+        <file>pics/modern/undo.png</file>
+        <file>pics/modern/undo@2x.png</file>
+        <file>pics/modern/redo.png</file>
+        <file>pics/modern/redo@2x.png</file>
+        <file>pics/modern/cut.png</file>
+        <file>pics/modern/cut@2x.png</file>
+        <file>pics/modern/gear.png</file>
+        <file>pics/modern/gear@2x.png</file>
+        <file>pics/modern/filter.png</file>
+        <file>pics/modern/filter@2x.png</file>
+        <file>pics/modern/play.png</file>
+        <file>pics/modern/play@2x.png</file>
+        <file>pics/modern/first.png</file>
+        <file>pics/modern/first@2x.png</file>
+        <file>pics/modern/prev_frame.png</file>
+        <file>pics/modern/prev_frame@2x.png</file>
+        <file>pics/modern/next_frame.png</file>
+        <file>pics/modern/next_frame@2x.png</file>
+        <file>pics/modern/last.png</file>
+        <file>pics/modern/last@2x.png</file>
+        <file>pics/modern/prev_kf.png</file>
+        <file>pics/modern/prev_kf@2x.png</file>
+        <file>pics/modern/next_kf.png</file>
+        <file>pics/modern/next_kf@2x.png</file>
+        <file>pics/modern/mark_a.png</file>
+        <file>pics/modern/mark_a@2x.png</file>
+        <file>pics/modern/mark_b.png</file>
+        <file>pics/modern/mark_b@2x.png</file>
+        <file>pics/modern/goto_mark.png</file>
+        <file>pics/modern/goto_mark@2x.png</file>
     </qresource>
 </RCC>
