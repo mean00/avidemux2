@@ -62,9 +62,11 @@ extern "C"
 #endif
 #endif
 
-#define TIMZ int
 #endif
 
+#ifndef TIMZ
+#define TIMZ int
+#endif
 extern "C" void gettimeofday(struct timeval *p, TIMZ *tz);
 #endif
 
