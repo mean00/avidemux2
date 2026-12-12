@@ -281,13 +281,8 @@ class MainWindow : public QMainWindow
     void setDarkThemeSlot(bool b);
     void setDarkThemeBSlot(bool b);
 
-    void pillDirectCopyClicked(bool checked);
-    void pillReencodeClicked(bool checked);
-    void pillMp4Clicked(bool checked);
-    void pillWebmClicked(bool checked);
     void shiftMinusClicked(void);
     void shiftPlusClicked(void);
-    void syncUiPills(void);
 
     void statusBarTimerTimeout(void);
 

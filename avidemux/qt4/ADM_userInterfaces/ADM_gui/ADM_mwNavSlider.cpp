@@ -17,6 +17,8 @@ Custom slider
 #include "ADM_inttype.h"
 #include <QPainter>
 #include <QSlider>
+#include <QStyleOptionSlider>
+#include <QStylePainter>
 #include <QWheelEvent>
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,6 +132,15 @@ void ADM_mwNavSlider::paintEvent(QPaintEvent *event)
     {
         drawSelection();
     }
+
+    // Draw the draggable handle on top of markers A and B
+    QStylePainter stylePainter(this);
+    QStyleOptionSlider opt;
+    initStyleOption(&opt);
+    opt.subControls = QStyle::SC_SliderHandle;
+    if (isSliderDown())
+        opt.activeSubControls = QStyle::SC_SliderHandle;
+    stylePainter.drawComplexControl(QStyle::CC_Slider, opt);
 }
 /**
     \fn setMarkerA

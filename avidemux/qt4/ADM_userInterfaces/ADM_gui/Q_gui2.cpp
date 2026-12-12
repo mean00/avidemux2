@@ -735,20 +735,14 @@ MainWindow::MainWindow(const vector<IScriptEngine *> &scriptEngines) : _scriptEn
     LIST_OF_BUTTONS
 #undef PROCESS
 
-    // Unified top bar (toolbar buttons + inline menu bar)
-    ui.topBarWidget->setAttribute(Qt::WA_StyledBackground, true);
-    this->setMenuWidget(ui.topBarWidget);
+    // Use standard QMainWindow menu bar so it never clips or disappears
+    this->setMenuBar(ui.menubar);
+    ui.topBarWidget->hide();
     ui.toolBar->hide();
 
-    // Quick-toggle pills & Audio Shift steppers
-    connect(ui.pillDirectCopy, SIGNAL(clicked(bool)), this, SLOT(pillDirectCopyClicked(bool)));
-    connect(ui.pillReencode, SIGNAL(clicked(bool)), this, SLOT(pillReencodeClicked(bool)));
-    connect(ui.pillMp4, SIGNAL(clicked(bool)), this, SLOT(pillMp4Clicked(bool)));
-    connect(ui.pillWebm, SIGNAL(clicked(bool)), this, SLOT(pillWebmClicked(bool)));
+    // Audio Shift steppers
     connect(ui.toolButtonShiftMinus, SIGNAL(clicked()), this, SLOT(shiftMinusClicked()));
     connect(ui.toolButtonShiftPlus, SIGNAL(clicked()), this, SLOT(shiftPlusClicked()));
-    connect(ui.comboBoxVideo, SIGNAL(currentIndexChanged(int)), this, SLOT(syncUiPills()));
-    connect(ui.comboBoxFormat, SIGNAL(currentIndexChanged(int)), this, SLOT(syncUiPills()));
 
     // Go to Mark popup menu
     QMenu *gotoMarkMenu = new QMenu(ui.toolButtonGoToMark);
@@ -1556,8 +1550,7 @@ void MainWindow::setMenuItemsEnabledState(void)
     ui.toolButtonTopRedo->setEnabled(redo);
     ui.toolButtonTopCut->setEnabled(canDelete);
     ui.toolButtonNavCut->setEnabled(canDelete);
-    ui.toolButtonTopSave->setEnabled(vid);
-    ui.toolButtonTopQuickExport->setEnabled(vid);
+    ui.toolButtonTopInfo->setEnabled(vid);
     ui.pushButtonSaveExport->setEnabled(vid);
     ui.toolButtonGoToMark->setEnabled(vid);
 
@@ -1947,7 +1940,7 @@ void MainWindow::restoreDefaultWidgetState(bool b)
     ui.selectionWidget->setVisible(true);
     ui.volumeWidget->setVisible(true);
     ui.audioMetreWidget->setVisible(true);
-    ui.toolBar->setVisible(true);
+    ui.toolBar->setVisible(false);
     addStatusBar();
 
     syncToolbarsMenu();
@@ -2263,56 +2256,6 @@ void MainWindow::setDarkThemeBSlot(bool b)
     }
 }
 
-void MainWindow::pillDirectCopyClicked(bool checked)
-{
-    UNUSED_ARG(checked);
-    if (ui.comboBoxVideo->count() > 0 && ui.comboBoxVideo->currentIndex() != 0)
-    {
-        ui.comboBoxVideo->setCurrentIndex(0);
-        comboChanged(0);
-    }
-    syncUiPills();
-}
-
-void MainWindow::pillReencodeClicked(bool checked)
-{
-    UNUSED_ARG(checked);
-    if (ui.comboBoxVideo->currentIndex() == 0 && ui.comboBoxVideo->count() > 1)
-    {
-        ui.comboBoxVideo->setCurrentIndex(1);
-        comboChanged(1);
-    }
-    syncUiPills();
-}
-
-void MainWindow::pillMp4Clicked(bool checked)
-{
-    UNUSED_ARG(checked);
-    for (int i = 0; i < ui.comboBoxFormat->count(); i++)
-    {
-        if (ui.comboBoxFormat->itemText(i).contains("MP4", Qt::CaseInsensitive))
-        {
-            ui.comboBoxFormat->setCurrentIndex(i);
-            break;
-        }
-    }
-    syncUiPills();
-}
-
-void MainWindow::pillWebmClicked(bool checked)
-{
-    UNUSED_ARG(checked);
-    for (int i = 0; i < ui.comboBoxFormat->count(); i++)
-    {
-        if (ui.comboBoxFormat->itemText(i).contains("WebM", Qt::CaseInsensitive))
-        {
-            ui.comboBoxFormat->setCurrentIndex(i);
-            break;
-        }
-    }
-    syncUiPills();
-}
-
 void MainWindow::shiftMinusClicked(void)
 {
     if (!ui.checkBox_TimeShift->isChecked())
@@ -2327,25 +2270,6 @@ void MainWindow::shiftPlusClicked(void)
         ui.checkBox_TimeShift->setChecked(true);
     ui.spinBox_TimeValue->setValue(ui.spinBox_TimeValue->value() + 50);
     timeChangeFinished();
-}
-
-void MainWindow::syncUiPills(void)
-{
-    bool isCopy = (ui.comboBoxVideo->currentIndex() == 0);
-    ui.pillDirectCopy->blockSignals(true);
-    ui.pillReencode->blockSignals(true);
-    ui.pillDirectCopy->setChecked(isCopy);
-    ui.pillReencode->setChecked(!isCopy);
-    ui.pillDirectCopy->blockSignals(false);
-    ui.pillReencode->blockSignals(false);
-
-    QString fmt = ui.comboBoxFormat->currentText();
-    ui.pillMp4->blockSignals(true);
-    ui.pillWebm->blockSignals(true);
-    ui.pillMp4->setChecked(fmt.contains("MP4", Qt::CaseInsensitive));
-    ui.pillWebm->setChecked(fmt.contains("WebM", Qt::CaseInsensitive));
-    ui.pillMp4->blockSignals(false);
-    ui.pillWebm->blockSignals(false);
 }
 
 /**
@@ -3203,6 +3127,7 @@ uint8_t initGUI(const vector<IScriptEngine *> &scriptEngines)
     {
         qset->beginGroup("MainWindow");
         mw->restoreState(qset->value("windowState").toByteArray());
+        mw->ui.toolBar->hide();
         uiIsMaximized = qset->value("showMaximized", false).toBool();
         switch (qset->value("theme", ADM_QT_THEME_DEFAULT).toInt())
         {

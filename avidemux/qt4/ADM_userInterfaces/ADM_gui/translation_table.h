@@ -24,10 +24,9 @@
     PROCESS(toolButtonBackOneMinute, ACT_Back1Mn)                                                                      \
     PROCESS(toolButtonForwardOneMinute, ACT_Forward1Mn)                                                                \
     PROCESS(toolButtonTopOpen, ACT_OPEN_VIDEO)                                                                         \
-    PROCESS(toolButtonTopSave, ACT_SAVE_VIDEO)                                                                         \
-    PROCESS(toolButtonTopQuickExport, ACT_SAVE_VIDEO)                                                                  \
     PROCESS(toolButtonTopUndo, ACT_Undo)                                                                               \
     PROCESS(toolButtonTopRedo, ACT_Redo)                                                                               \
     PROCESS(toolButtonTopCut, ACT_Cut)                                                                                 \
+    PROCESS(toolButtonTopInfo, ACT_VIDEO_PROPERTIES)                                                                   \
     PROCESS(toolButtonNavCut, ACT_Cut)                                                                                 \
     PROCESS(pushButtonSaveExport, ACT_SAVE_VIDEO)

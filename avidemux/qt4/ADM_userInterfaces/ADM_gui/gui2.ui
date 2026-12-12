@@ -48,206 +48,31 @@
       <property name="minimumSize">
        <size>
         <width>0</width>
-        <height>42</height>
+        <height>30</height>
        </size>
       </property>
       <property name="maximumSize">
        <size>
         <width>16777215</width>
-        <height>42</height>
+        <height>32</height>
        </size>
       </property>
       <layout class="QHBoxLayout" name="topBarLayout">
        <property name="spacing">
-        <number>8</number>
+        <number>4</number>
        </property>
        <property name="leftMargin">
-        <number>10</number>
+        <number>6</number>
        </property>
        <property name="topMargin">
-        <number>4</number>
+        <number>2</number>
        </property>
        <property name="rightMargin">
-        <number>10</number>
+        <number>6</number>
        </property>
        <property name="bottomMargin">
-        <number>4</number>
+        <number>2</number>
        </property>
-       <item>
-        <widget class="QFrame" name="topActionsPill">
-         <property name="frameShape">
-          <enum>QFrame::StyledPanel</enum>
-         </property>
-         <layout class="QHBoxLayout" name="topActionsPillLayout">
-          <property name="spacing">
-           <number>2</number>
-          </property>
-          <property name="leftMargin">
-           <number>6</number>
-          </property>
-          <property name="topMargin">
-           <number>2</number>
-          </property>
-          <property name="rightMargin">
-           <number>6</number>
-          </property>
-          <property name="bottomMargin">
-           <number>2</number>
-          </property>
-          <item>
-           <widget class="QToolButton" name="toolButtonTopOpen">
-         <property name="text">
-          <string>Open File</string>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/open.png</normaloff>:/new/prefix1/pics/modern/open.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonTextBesideIcon</enum>
-         </property>
-         <property name="autoRaise">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButtonTopSave">
-         <property name="text">
-          <string>Save Video</string>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/save.png</normaloff>:/new/prefix1/pics/modern/save.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonTextBesideIcon</enum>
-         </property>
-         <property name="autoRaise">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButtonTopQuickExport">
-         <property name="text">
-          <string>Quick Export</string>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/export.png</normaloff>:/new/prefix1/pics/modern/export.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonTextBesideIcon</enum>
-         </property>
-         <property name="autoRaise">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QFrame" name="topBarSeparator">
-         <property name="frameShape">
-          <enum>QFrame::VLine</enum>
-         </property>
-         <property name="frameShadow">
-          <enum>QFrame::Plain</enum>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButtonTopUndo">
-         <property name="text">
-          <string>Undo</string>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/undo.png</normaloff>:/new/prefix1/pics/modern/undo.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonTextBesideIcon</enum>
-         </property>
-         <property name="autoRaise">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButtonTopRedo">
-         <property name="toolTip">
-          <string>Redo</string>
-         </property>
-         <property name="text">
-          <string/>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/redo.png</normaloff>:/new/prefix1/pics/modern/redo.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonIconOnly</enum>
-         </property>
-         <property name="autoRaise">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="toolButtonTopCut">
-         <property name="text">
-          <string>Cut</string>
-         </property>
-         <property name="icon">
-          <iconset resource="avidemux.qrc">
-           <normaloff>:/new/prefix1/pics/modern/cut.png</normaloff>:/new/prefix1/pics/modern/cut.png</iconset>
-         </property>
-         <property name="iconSize">
-          <size>
-           <width>16</width>
-           <height>16</height>
-          </size>
-         </property>
-         <property name="toolButtonStyle">
-          <enum>Qt::ToolButtonTextBesideIcon</enum>
-         </property>
-          <property name="autoRaise">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-         </layout>
-        </widget>
-       </item>
        <item>
         <widget class="QMenuBar" name="menubar">
          <property name="sizePolicy">
@@ -531,55 +356,30 @@
         </property>
         <item>
          <widget class="QLabel" name="label_3">
+          <property name="font">
+           <font>
+            <bold>true</bold>
+           </font>
+          </property>
           <property name="text">
            <string>Video Output</string>
           </property>
          </widget>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="videoCodecRowLayout">
-          <property name="spacing">
-           <number>4</number>
+         <widget class="QComboBox" name="comboBoxVideo">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>1</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
           </property>
           <item>
-           <widget class="QComboBox" name="comboBoxVideo">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-              <horstretch>1</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <item>
-             <property name="text">
-              <string>Copy</string>
-             </property>
-            </item>
-           </widget>
+           <property name="text">
+            <string>Copy</string>
+           </property>
           </item>
-          <item>
-           <widget class="QToolButton" name="pillDirectCopy">
-            <property name="text">
-             <string>Direct Stream Copy</string>
-            </property>
-            <property name="checkable">
-             <bool>true</bool>
-            </property>
-            <property name="checked">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QToolButton" name="pillReencode">
-            <property name="text">
-             <string>Re-encode</string>
-            </property>
-            <property name="checkable">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         </widget>
         </item>
         <item>
          <widget class="QPushButton" name="pushButtonVideoConf">
@@ -649,6 +449,11 @@
          <layout class="QHBoxLayout" name="horizontalLayout_2">
           <item>
            <widget class="QLabel" name="label_5">
+            <property name="font">
+             <font>
+              <bold>true</bold>
+             </font>
+            </property>
             <property name="text">
              <string>Audio Output</string>
             </property>
@@ -810,47 +615,25 @@
         </property>
         <item>
          <widget class="QLabel" name="label_4">
+          <property name="font">
+           <font>
+            <bold>true</bold>
+           </font>
+          </property>
           <property name="text">
            <string>Output Format</string>
           </property>
          </widget>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="formatRowLayout">
-          <property name="spacing">
-           <number>4</number>
+         <widget class="QComboBox" name="comboBoxFormat">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>1</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
           </property>
-          <item>
-           <widget class="QComboBox" name="comboBoxFormat">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-              <horstretch>1</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QToolButton" name="pillMp4">
-            <property name="text">
-             <string>MP4</string>
-            </property>
-            <property name="checkable">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QToolButton" name="pillWebm">
-            <property name="text">
-             <string>WebM</string>
-            </property>
-            <property name="checkable">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         </widget>
         </item>
         <item>
          <widget class="QPushButton" name="pushButtonFormatConfigure">
@@ -872,28 +655,200 @@
           </property>
          </widget>
         </item>
-        <item>
-         <widget class="QPushButton" name="pushButtonSaveExport">
-          <property name="text">
-           <string>Save Video / Export</string>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QFrame" name="topActionsPill">
+          <property name="frameShape">
+           <enum>QFrame::StyledPanel</enum>
           </property>
-          <property name="icon">
-           <iconset resource="avidemux.qrc">
-            <normaloff>:/new/prefix1/pics/modern/save.png</normaloff>:/new/prefix1/pics/modern/save.png</iconset>
-          </property>
-          <property name="iconSize">
-           <size>
-            <width>16</width>
-            <height>16</height>
-           </size>
-          </property>
+          <layout class="QVBoxLayout" name="topActionsPillLayout">
+           <property name="spacing">
+            <number>4</number>
+           </property>
+           <property name="leftMargin">
+            <number>6</number>
+           </property>
+           <property name="topMargin">
+            <number>6</number>
+           </property>
+           <property name="rightMargin">
+            <number>6</number>
+           </property>
+           <property name="bottomMargin">
+            <number>6</number>
+           </property>
+           <item>
+            <widget class="QToolButton" name="toolButtonTopOpen">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="text">
+              <string>Open File</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/modern/open.png</normaloff>:/new/prefix1/pics/modern/open.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+             <property name="toolButtonStyle">
+              <enum>Qt::ToolButtonTextBesideIcon</enum>
+             </property>
+             <property name="autoRaise">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QToolButton" name="toolButtonTopInfo">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="text">
+              <string>Info</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/info.png</normaloff>:/new/prefix1/pics/info.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+             <property name="toolButtonStyle">
+              <enum>Qt::ToolButtonTextBesideIcon</enum>
+             </property>
+             <property name="autoRaise">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="pushButtonSaveExport">
+             <property name="text">
+              <string>Save Video / Export</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/modern/save.png</normaloff>:/new/prefix1/pics/modern/save.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QToolButton" name="toolButtonTopUndo">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="text">
+              <string>Undo</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/modern/undo.png</normaloff>:/new/prefix1/pics/modern/undo.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+             <property name="toolButtonStyle">
+              <enum>Qt::ToolButtonTextBesideIcon</enum>
+             </property>
+             <property name="autoRaise">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QToolButton" name="toolButtonTopRedo">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="toolTip">
+              <string>Redo</string>
+             </property>
+             <property name="text">
+              <string>Redo</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/modern/redo.png</normaloff>:/new/prefix1/pics/modern/redo.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+             <property name="toolButtonStyle">
+              <enum>Qt::ToolButtonTextBesideIcon</enum>
+             </property>
+             <property name="autoRaise">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QToolButton" name="toolButtonTopCut">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="text">
+              <string>Cut</string>
+             </property>
+             <property name="icon">
+              <iconset resource="avidemux.qrc">
+               <normaloff>:/new/prefix1/pics/modern/cut.png</normaloff>:/new/prefix1/pics/modern/cut.png</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>16</width>
+               <height>16</height>
+              </size>
+             </property>
+             <property name="toolButtonStyle">
+              <enum>Qt::ToolButtonTextBesideIcon</enum>
+             </property>
+             <property name="autoRaise">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+          </layout>
          </widget>
         </item>
-       </layout>
-      </widget>
-     </item>
-     <item>
-      <spacer name="verticalSpacer_3">
+      <item>
+       <spacer name="verticalSpacer_3">
        <property name="orientation">
         <enum>Qt::Vertical</enum>
        </property>

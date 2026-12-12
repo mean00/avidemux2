@@ -13,14 +13,15 @@ QWidget#topBarWidget {
 QFrame#topActionsPill {
     background-color: #2c313d;
     border: 1px solid #464d5f;
-    border-radius: 15px;
-    padding: 1px 6px;
+    border-radius: 10px;
+    padding: 2px;
 }
 
 QMenuBar {
-    background-color: transparent;
+    background-color: #1c1e24;
     color: #cdd2dc;
     border: none;
+    border-bottom: 1px solid #2a2e38;
     spacing: 2px;
 }
 
@@ -61,6 +62,7 @@ QMenu::separator {
 
 /* Top bar & transport tool buttons */
 QWidget#topBarWidget QToolButton,
+QFrame#topActionsPill QToolButton,
 QDockWidget#navigationWidget QToolButton {
     background-color: transparent;
     color: #d0d5df;
@@ -70,6 +72,7 @@ QDockWidget#navigationWidget QToolButton {
 }
 
 QWidget#topBarWidget QToolButton:hover,
+QFrame#topActionsPill QToolButton:hover,
 QDockWidget#navigationWidget QToolButton:hover {
     background-color: #2e323d;
     border-color: #3a3f4d;
@@ -77,11 +80,13 @@ QDockWidget#navigationWidget QToolButton:hover {
 }
 
 QWidget#topBarWidget QToolButton:pressed,
+QFrame#topActionsPill QToolButton:pressed,
 QDockWidget#navigationWidget QToolButton:pressed {
     background-color: #252830;
 }
 
 QWidget#topBarWidget QToolButton:disabled,
+QFrame#topActionsPill QToolButton:disabled,
 QDockWidget#navigationWidget QToolButton:disabled {
     color: #5c6270;
 }
@@ -106,6 +111,12 @@ QFrame#audioOutputCard QLabel,
 QFrame#outputFormatCard QLabel {
     background-color: transparent;
     color: #d6dae3;
+}
+
+QLabel#label_3,
+QLabel#label_4,
+QLabel#label_5 {
+    font-weight: bold;
 }
 
 QLabel#TrackCountLabel {
@@ -182,36 +193,6 @@ QPushButton#pushButtonSaveExport:hover {
 
 QPushButton#pushButtonSaveExport:pressed {
     background-color: #227f4c;
-}
-
-/* Quick-toggle pills */
-QToolButton#pillDirectCopy,
-QToolButton#pillReencode,
-QToolButton#pillMp4,
-QToolButton#pillWebm {
-    background-color: #2d313b;
-    color: #aeb5c2;
-    border: 1px solid #3d424f;
-    border-radius: 4px;
-    padding: 2px 7px;
-    font-size: 11px;
-}
-
-QToolButton#pillDirectCopy:hover,
-QToolButton#pillReencode:hover,
-QToolButton#pillMp4:hover,
-QToolButton#pillWebm:hover {
-    background-color: #363b47;
-    color: #ffffff;
-}
-
-QToolButton#pillDirectCopy:checked,
-QToolButton#pillReencode:checked,
-QToolButton#pillMp4:checked,
-QToolButton#pillWebm:checked {
-    background-color: #3d4556;
-    border-color: #5b6780;
-    color: #ffffff;
 }
 
 /* Audio Shift SpinBox & Steppers */
