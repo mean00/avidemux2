@@ -9,45 +9,21 @@
 
 #include <QPainter>
 #include <QRubberBand>
-#include <QBoxLayout>
-#include <QSizeGrip>
-
-#if QT_VERSION >= QT_VERSION_CHECK(5,15,0)
-    #include <QPainterPath>
-#endif
+#include <QMouseEvent>
 
 #include "ADM_default.h"
 #include "DIA_flyDialogQt4.h"
 
-class transparentSizeGrip : public QSizeGrip
-{
-public:
-    transparentSizeGrip(QWidget *parent) : QSizeGrip(parent) { };
-    ~transparentSizeGrip() { };
-private:
-    void paintEvent(QPaintEvent *event);
-};
-
-/**
-    \fn paintEvent
-*/
-void transparentSizeGrip::paintEvent(QPaintEvent *event)
-{
-    QPainter painter(this);
-    painter.setPen(Qt::NoPen);
-    QColor color(Qt::black);
-    color.setAlpha(0);
-    QBrush invisible = QBrush(color, Qt::SolidPattern);
-    painter.fillRect(rect(),invisible);
-    painter.end();
-}
+#define HANDLE_SIZE       6     // size of painted handles
+#define GRAB_MARGIN       8     // width of the sensitive zone along the border
+#define CORNER_GRAB_SIZE  18    // size of the sensitive zone of the corners
+#define MIN_BAND_SIZE     4     // minimum width / height when resizing
 
 /**
 
 */
 ADM_QRubberBand::ADM_QRubberBand(QWidget *parent) : QRubberBand(QRubberBand::Rectangle, parent)
 {
-    mode = (ADM_rubberBandFlags)(ADM_RUBBER_BAND_GRIPS_FIRST | ADM_RUBBER_BAND_GRIPS_SECOND);
 }
 
 ADM_QRubberBand::~ADM_QRubberBand()
@@ -73,25 +49,29 @@ void ADM_QRubberBand::paintEvent(QPaintEvent *event)
     adjustedRect = adjustedRect.adjusted(1,1,-1,-1);
     painter.fillRect(adjustedRect, brush);
 
-    QPainterPath topLeft;
-    topLeft.moveTo(4,4);
-    topLeft.lineTo(12,4);
-    topLeft.lineTo(4,12);
-    topLeft.lineTo(4,4);
-
-    QPainterPath bottomRight;
-    bottomRight.moveTo(width()-4,height()-4);
-    bottomRight.lineTo(width()-12,height()-4);
-    bottomRight.lineTo(width()-4,height()-12);
-    bottomRight.lineTo(width()-4,height()-4);
-
-    painter.setPen(Qt::NoPen);
-    QBrush solid = QBrush(Qt::red, Qt::SolidPattern);
-    if(mode & ADM_RUBBER_BAND_GRIPS_FIRST)
-        painter.fillPath(topLeft, solid);
-    if(mode & ADM_RUBBER_BAND_GRIPS_SECOND)
-        painter.fillPath(bottomRight, solid);
-
+    // Resize handles: four corners, plus the middle of the sides if there is room
+    int w = width();
+    int h = height();
+    int hs = HANDLE_SIZE;
+    if(w < 2*hs+4 || h < 2*hs+4)
+        hs = 3;
+    int x0 = 2, x1 = (w - hs) / 2, x2 = w - hs - 2;
+    int y0 = 2, y1 = (h - hs) / 2, y2 = h - hs - 2;
+    QColor solid(Qt::red);
+    painter.fillRect(x0, y0, hs, hs, solid);
+    painter.fillRect(x2, y0, hs, hs, solid);
+    painter.fillRect(x0, y2, hs, hs, solid);
+    painter.fillRect(x2, y2, hs, hs, solid);
+    if(w >= 4*hs+8)
+    {
+        painter.fillRect(x1, y0, hs, hs, solid);
+        painter.fillRect(x1, y2, hs, hs, solid);
+    }
+    if(h >= 4*hs+8)
+    {
+        painter.fillRect(x0, y1, hs, hs, solid);
+        painter.fillRect(x2, y1, hs, hs, solid);
+    }
     painter.end();
 }
 
@@ -104,20 +84,13 @@ ADM_rubberControl::ADM_rubberControl(ADM_flyDialog *fly, QWidget *parent) : QWid
     nestedIgnore = FIRST_RUN_MARKER;
     flyParent=fly;
     rubberControlParent = parent;
-    // tell QSizeGrip to resize this widget instead of top-level window
-    setWindowFlags(Qt::SubWindow);
-    QHBoxLayout *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    transparentSizeGrip *grip1 = new transparentSizeGrip(this);
-    transparentSizeGrip *grip2 = new transparentSizeGrip(this);
-    grip1->setFixedSize(10,10);
-    grip2->setFixedSize(10,10);
-    layout->addWidget(grip1, 0, Qt::AlignLeft | Qt::AlignTop);
-    layout->addWidget(grip2, 0, Qt::AlignRight | Qt::AlignBottom);
     rubberband = new ADM_QRubberBand(this);
-    grip1ptr = (void *)grip1;
-    grip2ptr = (void *)grip2;
+    rubberband->setAttribute(Qt::WA_TransparentForMouseEvents);
+    setMouseTracking(true); // update cursor shape on hover
     drag = false;
+    dragEdges = ADM_RUBBER_EDGE_NONE;
+    activeEdges = ADM_RUBBER_EDGE_NONE;
+    dragAnchor = ADM_RUBBER_EDGE_NONE;
 }
 
 /**
@@ -126,9 +99,6 @@ ADM_rubberControl::ADM_rubberControl(ADM_flyDialog *fly, QWidget *parent) : QWid
 void ADM_rubberControl::resizeEvent(QResizeEvent *)
 {
     rubberband->resize(size());
-    if (nestedIgnore)
-        return;
-    flyParent->bandResized(pos().x(), pos().y(), size().width(), size().height());
 }
 
 /**
@@ -143,6 +113,72 @@ void ADM_rubberControl::showEvent(QShowEvent *event)
 }
 
 /**
+    \fn hitTest
+    \brief Return the edges under the given position (widget coordinates),
+           ADM_RUBBER_EDGE_NONE means the inner area.
+*/
+int ADM_rubberControl::hitTest(const QPoint &pos) const
+{
+    int w = width();
+    int h = height();
+    // keep an inner area to grab the selection for moving even if it is small
+    int mx = GRAB_MARGIN, my = GRAB_MARGIN;
+    if(mx > w/3) mx = w/3;
+    if(my > h/3) my = h/3;
+    if(mx < 2) mx = 2;
+    if(my < 2) my = 2;
+    // corners are easier to hit with a larger zone, but leave room for the
+    // side handles and the inner area on small selections
+    int cx = CORNER_GRAB_SIZE, cy = CORNER_GRAB_SIZE;
+    if(cx > w/3) cx = w/3;
+    if(cy > h/3) cy = h/3;
+    if(cx < mx) cx = mx;
+    if(cy < my) cy = my;
+
+    bool nearLeft   = pos.x() < cx;
+    bool nearRight  = pos.x() >= w - cx;
+    bool nearTop    = pos.y() < cy;
+    bool nearBottom = pos.y() >= h - cy;
+    // corners
+    if(nearTop && nearLeft)     return ADM_RUBBER_EDGE_TOP | ADM_RUBBER_EDGE_LEFT;
+    if(nearTop && nearRight)    return ADM_RUBBER_EDGE_TOP | ADM_RUBBER_EDGE_RIGHT;
+    if(nearBottom && nearLeft)  return ADM_RUBBER_EDGE_BOTTOM | ADM_RUBBER_EDGE_LEFT;
+    if(nearBottom && nearRight) return ADM_RUBBER_EDGE_BOTTOM | ADM_RUBBER_EDGE_RIGHT;
+    // sides
+    if(pos.x() < mx)      return ADM_RUBBER_EDGE_LEFT;
+    if(pos.x() >= w - mx) return ADM_RUBBER_EDGE_RIGHT;
+    if(pos.y() < my)      return ADM_RUBBER_EDGE_TOP;
+    if(pos.y() >= h - my) return ADM_RUBBER_EDGE_BOTTOM;
+    return ADM_RUBBER_EDGE_NONE;
+}
+
+/**
+    \fn updateCursor
+*/
+void ADM_rubberControl::updateCursor(int edges)
+{
+    Qt::CursorShape shape;
+    switch(edges)
+    {
+        case ADM_RUBBER_EDGE_TOP | ADM_RUBBER_EDGE_LEFT:
+        case ADM_RUBBER_EDGE_BOTTOM | ADM_RUBBER_EDGE_RIGHT:
+            shape = Qt::SizeFDiagCursor; break;
+        case ADM_RUBBER_EDGE_TOP | ADM_RUBBER_EDGE_RIGHT:
+        case ADM_RUBBER_EDGE_BOTTOM | ADM_RUBBER_EDGE_LEFT:
+            shape = Qt::SizeBDiagCursor; break;
+        case ADM_RUBBER_EDGE_LEFT:
+        case ADM_RUBBER_EDGE_RIGHT:
+            shape = Qt::SizeHorCursor; break;
+        case ADM_RUBBER_EDGE_TOP:
+        case ADM_RUBBER_EDGE_BOTTOM:
+            shape = Qt::SizeVerCursor; break;
+        default:
+            shape = Qt::SizeAllCursor; break;
+    }
+    setCursor(shape);
+}
+
+/**
     \fn enterEvent
 */
 #if QT_VERSION < QT_VERSION_CHECK(6,0,0)
@@ -151,7 +187,8 @@ void ADM_rubberControl::enterEvent(QEvent *event)
 void ADM_rubberControl::enterEvent(QEnterEvent *event)
 #endif
 {
-    setCursor(Qt::SizeAllCursor);
+    if(!drag)
+        updateCursor(hitTest(mapFromGlobal(QCursor::pos())));
 }
 
 /**
@@ -159,22 +196,44 @@ void ADM_rubberControl::enterEvent(QEnterEvent *event)
 */
 void ADM_rubberControl::leaveEvent(QEvent *event)
 {
-    setCursor(Qt::ArrowCursor);
+    if(!drag)
+        unsetCursor();
 }
+
+#if QT_VERSION < QT_VERSION_CHECK(6,0,0)
+    #define EVENT_GLOBAL_POS(e) ((e)->globalPos())
+    #define EVENT_POS(e)        ((e)->pos())
+#else
+    #define EVENT_GLOBAL_POS(e) ((e)->globalPosition().toPoint())
+    #define EVENT_POS(e)        ((e)->position().toPoint())
+#endif
 
 /**
     \fn mousePressEvent
 */
 void ADM_rubberControl::mousePressEvent(QMouseEvent *event)
 {
-    dragOffset =
-#if QT_VERSION < QT_VERSION_CHECK(6,0,0)
-    event->globalPos()
-#else
-    event->globalPosition().toPoint()
-#endif
-    - pos();
-    dragGeometry = rect();
+    if(event->button() != Qt::LeftButton)
+        return;
+    QPoint p = EVENT_POS(event);
+    dragEdges = hitTest(p);
+    // fixed corner: opposite to the grabbed edges, for a side the farther corner
+    dragAnchor = ADM_RUBBER_EDGE_NONE;
+    if(dragEdges & ADM_RUBBER_EDGE_LEFT)
+        dragAnchor |= ADM_RUBBER_EDGE_RIGHT;
+    else if(dragEdges & ADM_RUBBER_EDGE_RIGHT)
+        dragAnchor |= ADM_RUBBER_EDGE_LEFT;
+    else
+        dragAnchor |= (2 * p.x() < width()) ? ADM_RUBBER_EDGE_RIGHT : ADM_RUBBER_EDGE_LEFT;
+    if(dragEdges & ADM_RUBBER_EDGE_TOP)
+        dragAnchor |= ADM_RUBBER_EDGE_BOTTOM;
+    else if(dragEdges & ADM_RUBBER_EDGE_BOTTOM)
+        dragAnchor |= ADM_RUBBER_EDGE_TOP;
+    else
+        dragAnchor |= (2 * p.y() < height()) ? ADM_RUBBER_EDGE_BOTTOM : ADM_RUBBER_EDGE_TOP;
+    updateCursor(dragEdges);
+    dragOffset = EVENT_GLOBAL_POS(event) - pos();
+    dragGeometry = geometry();
     drag = true;
 }
 
@@ -183,7 +242,11 @@ void ADM_rubberControl::mousePressEvent(QMouseEvent *event)
 */
 void ADM_rubberControl::mouseReleaseEvent(QMouseEvent *event)
 {
+    if(event->button() != Qt::LeftButton)
+        return;
     drag = false;
+    dragEdges = ADM_RUBBER_EDGE_NONE;
+    updateCursor(hitTest(EVENT_POS(event)));
 }
 
 /**
@@ -191,22 +254,24 @@ void ADM_rubberControl::mouseReleaseEvent(QMouseEvent *event)
 */
 void ADM_rubberControl::mouseMoveEvent(QMouseEvent *event)
 {
-    if (drag)
+    if (!drag)
     {
-        int x, y, w, h, pw, ph;
-        QPoint delta =
-#if QT_VERSION < QT_VERSION_CHECK(6,0,0)
-        event->globalPos()
-#else
-        event->globalPosition().toPoint()
-#endif
-        - dragOffset;
+        updateCursor(hitTest(EVENT_POS(event)));
+        return;
+    }
+
+    int pw = rubberControlParent->size().width();
+    int ph = rubberControlParent->size().height();
+
+    if (dragEdges == ADM_RUBBER_EDGE_NONE)
+    {
+        // move the whole selection
+        int x, y, w, h;
+        QPoint delta = EVENT_GLOBAL_POS(event) - dragOffset;
         x = delta.x();
         y = delta.y();
         w = dragGeometry.width();
         h = dragGeometry.height();
-        pw = rubberControlParent->size().width();
-        ph = rubberControlParent->size().height();
         if (x < 0) x = 0;
         if (y < 0) y = 0;
         if ((x+w) > pw) x = pw - w;
@@ -216,24 +281,54 @@ void ADM_rubberControl::mouseMoveEvent(QMouseEvent *event)
         if (y < 0) y = 0;
         move(x,y);
         flyParent->bandMoved(x, y, w, h);
+        return;
     }
-}
 
-/**
-    \fn sizeGripEnable
-*/
-void ADM_rubberControl::sizeGripEnable(bool topLeftEnabled, bool bottomRightEnabled)
-{
-    transparentSizeGrip *g1 = (transparentSizeGrip *)grip1ptr;
-    transparentSizeGrip *g2 = (transparentSizeGrip *)grip2ptr;
-    g1->setEnabled(topLeftEnabled);
-    g2->setEnabled(bottomRightEnabled);
-    int flags = ADM_QRubberBand::ADM_RUBBER_BAND_GRIPS_NONE;
-    if(topLeftEnabled)
-        flags |= ADM_QRubberBand::ADM_RUBBER_BAND_GRIPS_FIRST;
-    if(bottomRightEnabled)
-        flags |= ADM_QRubberBand::ADM_RUBBER_BAND_GRIPS_SECOND;
-    rubberband->drawGrips(flags);
-    rubberband->update();
+    // resize: move the grabbed edges only, the others stay where they were
+    QPoint d = EVENT_GLOBAL_POS(event) - dragOffset - dragGeometry.topLeft();
+    int left   = dragGeometry.x();
+    int top    = dragGeometry.y();
+    int right  = left + dragGeometry.width();   // exclusive
+    int bottom = top + dragGeometry.height();   // exclusive
+
+    if (dragEdges & ADM_RUBBER_EDGE_LEFT)
+    {
+        left += d.x();
+        if (left > right - MIN_BAND_SIZE) left = right - MIN_BAND_SIZE;
+        if (left < 0) left = 0;
+    }
+    if (dragEdges & ADM_RUBBER_EDGE_RIGHT)
+    {
+        right += d.x();
+        if (right < left + MIN_BAND_SIZE) right = left + MIN_BAND_SIZE;
+        if (right > pw) right = pw;
+    }
+    if (dragEdges & ADM_RUBBER_EDGE_TOP)
+    {
+        top += d.y();
+        if (top > bottom - MIN_BAND_SIZE) top = bottom - MIN_BAND_SIZE;
+        if (top < 0) top = 0;
+    }
+    if (dragEdges & ADM_RUBBER_EDGE_BOTTOM)
+    {
+        bottom += d.y();
+        if (bottom < top + MIN_BAND_SIZE) bottom = top + MIN_BAND_SIZE;
+        if (bottom > ph) bottom = ph;
+    }
+
+    QRect g(left, top, right - left, bottom - top);
+    if (g == geometry())
+        return;
+    if (nestedIgnore)
+    {   // e.g. dialog not yet shown, just follow the mouse
+        setGeometry(g);
+        return;
+    }
+    nestedIgnore++;
+    setGeometry(g);
+    nestedIgnore--;
+    activeEdges = dragEdges;
+    flyParent->bandResized(g.x(), g.y(), g.width(), g.height());
+    activeEdges = ADM_RUBBER_EDGE_NONE;
 }
 //EOF

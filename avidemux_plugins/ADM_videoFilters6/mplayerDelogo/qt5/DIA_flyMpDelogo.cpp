@@ -129,88 +129,47 @@ int flyMpDelogo::lockRubber(bool lock)
  */
 bool flyMpDelogo::bandResized(int x, int y, int w, int h)
 {
-    bool leftGripMoved=false;
-    bool rightGripMoved=false;
-    if((x+w)==(_ox+_ow) && (y+h)==(_oy+_oh))
-        leftGripMoved=true;
-    if(x==_ox && y==_oy)
-        rightGripMoved=true;
+    const int edges = rubber->resizeEdges();
+    if(!edges)
+        return false;
 
-    _ox=x;
-    _oy=y;
-    _ow=w;
-    _oh=h;
-
-    bool resizeRubber=false;
-    if(x<0)
-    {
-        w+=x;
-        x=0;
-        resizeRubber=true;
-    }
-    if(y<0)
-    {
-        h+=y;
-        y=0;
-        resizeRubber=true;
-    }
-    if(resizeRubber)
-    {
-        rubber->nestedIgnore++;
-        rubber->move(x,y);
-        rubber->resize(w,h);
-        rubber->nestedIgnore--;
-    }
-
-    int nw = (double)w/_zoom + 0.49;
-    int nh = (double)h/_zoom + 0.49;
     int nx = (double)x/_zoom + 0.49;
     int ny = (double)y/_zoom + 0.49;
+    int nr = (double)(x+w)/_zoom + 0.49;
+    int nb = (double)(y+h)/_zoom + 0.49;
 
-    aprintf("%d x %d => %d x %d, normalized offsets nx=%d, ny=%d, zoom=%f\n",param.lw,param.lh,nw,nh,nx,ny,_zoom);
+    aprintf("%d x %d => %d x %d, normalized offsets nx=%d, ny=%d, zoom=%f\n",param.lw,param.lh,nr-nx,nb-ny,nx,ny,_zoom);
 
-    resizeRubber=false;
-    if(nx<0 || ny<0 || nx+nw>_w || ny+nh>_h)
-        resizeRubber=true;
-
-    uint32_t right=param.xoff+param.lw;
-    uint32_t bottom=param.yoff+param.lh;
-
-    if(nx<0)
+    // update only the edges dragged by the user
+    int l = param.xoff;
+    int t = param.yoff;
+    int r = param.xoff + param.lw;
+    int b = param.yoff + param.lh;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT)   l = nx;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP)    t = ny;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT)  r = nr;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM) b = nb;
+    if(l < 0) l = 0;
+    if(t < 0) t = 0;
+    if(r > (int)_w) r = _w;
+    if(b > (int)_h) b = _h;
+    if(r < l + 1)
     {
-        nw+=nx;
-        nx=0;
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT) l = r - 1;
+        else r = l + 1;
     }
-    if(ny<0)
+    if(b < t + 1)
     {
-        nh+=ny;
-        ny=0;
-    }
-    if(nx+nw>_w)
-        nw=_w-nx;
-    if(ny+nh>_h)
-        nh=_h-ny;
-
-    if(leftGripMoved)
-    {
-        param.xoff=nx;
-        param.yoff=ny;
-        param.lw=right-nx;
-        param.lh=bottom-ny;
-    }else if(rightGripMoved)
-    {
-        param.lw=nw;
-        param.lh=nh;
-    }else
-    {
-        param.xoff=nx;
-        param.yoff=ny;
-        param.lw=right-nx;
-        param.lh=bottom-ny;
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP) t = b - 1;
+        else b = t + 1;
     }
 
-    upload(false,resizeRubber);
-    //
+    param.xoff = l;
+    param.yoff = t;
+    param.lw = r - l;
+    param.lh = b - t;
+
+    upload(false,true);
     return true;
 }
 /**

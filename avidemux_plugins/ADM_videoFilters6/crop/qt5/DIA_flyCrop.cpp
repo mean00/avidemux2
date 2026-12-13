@@ -107,13 +107,6 @@ void flyCrop::hideRubber(bool hide)
     rubber->rubberband->setVisible(!hide);
 }
 /**
- * \fn hideRubberGrips
- */
-void flyCrop::hideRubberGrips(bool hideTopLeft, bool hideBottomRight)
-{
-    rubber->sizeGripEnable(!hideTopLeft, !hideBottomRight);
-}
-/**
  * \fn adjustRubber
  */
 void flyCrop::adjustRubber(int x, int y, int w, int h)
@@ -244,7 +237,70 @@ static void recomputeDimensions(const double ar, const int inw, const int inh, i
     outh = boundChecked(arH,inh);
 }
 /**
+ * \fn fitAspectRatio
+ * \brief Adjust the rectangle (image coordinates) being resized by the rubberband
+          to the given aspect ratio, keeping the anchor corner fixed. The result
+          is kept inside the picture.
+ * @param ar    : Aspect ratio
+ * @param inw   : Input width
+ * @param inh   : Input height
+ * @param edges : Edges dragged by the user (ADM_rubberControl::ADM_RUBBER_EDGE_xxx)
+ * @param anchor: Corner to keep fixed (ADM_rubberControl::ADM_RUBBER_EDGE_xxx)
+ */
+static void fitAspectRatio(const double ar, const int inw, const int inh, const int edges, const int anchor, int &x, int &y, int &w, int &h)
+{
+    const bool horz = !!(edges & (ADM_rubberControl::ADM_RUBBER_EDGE_LEFT | ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT));
+    const bool vert = !!(edges & (ADM_rubberControl::ADM_RUBBER_EDGE_TOP | ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM));
+    // which edges stay where they are
+    const bool fixR = !!(anchor & ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT);
+    const bool fixB = !!(anchor & ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM);
+    if(ar <= 0. || (!horz && !vert) || w <= 0 || h <= 0)
+        return;
+
+    double nw = w, nh = h;
+    if(horz && vert) // corner, grow to cover the dragged rectangle
+    {
+        if(nw / nh > ar)
+            nh = nw / ar;
+        else
+            nw = nh * ar;
+    }else if(horz)
+    {
+        nh = nw / ar;
+    }else
+    {
+        nw = nh * ar;
+    }
+
+    // room available with respect to the anchor
+    double maxW = fixR ? (x + w) : (inw - x);
+    double maxH = fixB ? (y + h) : (inh - y);
+    if(nw > maxW)
+    {
+        nw = maxW;
+        nh = nw / ar;
+    }
+    if(nh > maxH)
+    {
+        nh = maxH;
+        nw = nh * ar;
+    }
+
+    double nx = fixR ? (x + w - nw) : x;
+    double ny = fixB ? (y + h - nh) : y;
+
+    int l = boundChecked((int)(nx + 0.49), inw);
+    int t = boundChecked((int)(ny + 0.49), inh);
+    int r = boundChecked((int)(nx + nw + 0.49), inw);
+    int b = boundChecked((int)(ny + nh + 0.49), inh);
+    x = l;
+    y = t;
+    w = r - l;
+    h = b - t;
+}
+/**
  * \fn bandResized
+ * \brief Called by the rubberband when the user drags one of its handles
  * @param x
  * @param y
  * @param w
@@ -254,70 +310,66 @@ static void recomputeDimensions(const double ar, const int inw, const int inh, i
 bool    flyCrop::bandResized(int x,int y,int w, int h)
 {
     aprintf("Rubber resized: x=%d, y=%d, w=%d, h=%d\n",x,y,w,h);
-    aprintf("Debug: old values: x=%d, y=%d, w=%d, h=%d\n",_ox,_oy,_ow,_oh);
+
+    const int edges = rubber->resizeEdges();
+    if(!edges)
+        return false;
 
     double halfzoom=_zoom/2-0.01;
-    // try to recalculate values only if these values were actually modified by moving the handles
-    bool leftHandleMoved=false;
-    bool rightHandleMoved=false;
-    if((x+w)==(_ox+_ow) && (y+h)==(_oy+_oh))
-        leftHandleMoved=true;
-    if(x==_ox && y==_oy)
-        rightHandleMoved=true;
-
-    _ox=x;
-    _oy=y;
-    _ow=w;
-    _oh=h;
-
-    bool ignore=false;
-    if(leftHandleMoved && rightHandleMoved) // bogus event
-        ignore=true;
-
     int normX, normY, normW, normH;
     normX=(int)(((double)x+halfzoom)/_zoom);
     normY=(int)(((double)y+halfzoom)/_zoom);
     normW=(int)(((double)w+halfzoom)/_zoom);
     normH=(int)(((double)h+halfzoom)/_zoom);
 
-    // resize the rubberband back into bounds once the user tries to drag handles out of sight
-    bool resizeRubber=false;
-    if(normX<0 || normY<0 || normX+normW>_w || normY+normH>_h)
+    // Edges in image coordinates. Take only the dragged ones from the rubberband,
+    // keep the others as they are to avoid rounding jitter.
+    int l = left, t = top, r = _w - right, b = _h - bottom;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT)   l = normX;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP)    t = normY;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT)  r = normX + normW;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM) b = normY + normH;
+    l = boundChecked(l,_w);
+    t = boundChecked(t,_h);
+    r = boundChecked(r,_w);
+    b = boundChecked(b,_h);
+    if(r < l + 2)
     {
-        resizeRubber=true;
-        aprintf("rubberband out of bounds, will be resized back\n");
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT)
+            l = (r >= 2) ? r - 2 : 0;
+        else
+            r = (l + 2 <= (int)_w) ? l + 2 : _w;
+    }
+    if(b < t + 2)
+    {
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP)
+            t = (b >= 2) ? b - 2 : 0;
+        else
+            b = (t + 2 <= (int)_h) ? t + 2 : _h;
     }
 
-    // keep aspect ratio only when dragged on the bottom-right corner
-    if (ar_select > 0 && rightHandleMoved)
+    if(ar_select > 0)
     {
-        resizeRubber = true; // keep rubberband in sync
-        if (!ignore)
-            recomputeDimensions(ar,_w,_h,normX,normY,normW,normH);
+        int ax = l, ay = t, aw = r - l, ah = b - t;
+        fitAspectRatio(ar,_w,_h,edges,rubber->resizeAnchor(),ax,ay,aw,ah);
+        l = ax;
+        t = ay;
+        r = ax + aw;
+        b = ay + ah;
+        // all edges may have been changed
+        left   = l & 0xfffe;
+        top    = t & 0xfffe;
+        right  = (_w - r) & 0xfffe;
+        bottom = (_h - b) & 0xfffe;
+    }else
+    {
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT)   left   = l & 0xfffe;
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP)    top    = t & 0xfffe;
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT)  right  = (_w - r) & 0xfffe;
+        if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM) bottom = (_h - b) & 0xfffe;
     }
 
-    if(ignore)
-    {
-        upload(false,resizeRubber);
-        return false;
-    }
-
-    if(rightHandleMoved)
-    {
-        right=bound(normX,normW,_w)&0xfffe;
-        bottom=bound(normY,normH,_h)&0xfffe;
-    }
-
-    if(normX<0) normX=0;
-    if(normY<0) normY=0;
-
-    if(leftHandleMoved)
-    {
-        top=normY&0xfffe;
-        left=normX&0xfffe;
-    }
-
-    upload(false,resizeRubber);
+    upload(false,true); // keep rubberband in sync with the rounded values
     sameImage();
     return true; 
 }
@@ -842,7 +894,6 @@ void Ui_cropWindow::changeARSelect(int f)
     ui.spinBoxLeft->setEnabled(!keep_aspect);
     ui.spinBoxTop->setEnabled(!keep_aspect);
     pushButtonAutoCrop->setEnabled(!keep_aspect);
-    myCrop->hideRubberGrips(keep_aspect,false);
 }
 /**
  * 

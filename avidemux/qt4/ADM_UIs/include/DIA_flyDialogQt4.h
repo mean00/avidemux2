@@ -285,28 +285,29 @@ public:
 class ADM_UIQT46_EXPORT ADM_QRubberBand : public QRubberBand
 {
 public:
-        typedef enum {
-             ADM_RUBBER_BAND_GRIPS_NONE=0,
-             ADM_RUBBER_BAND_GRIPS_FIRST=1,
-             ADM_RUBBER_BAND_GRIPS_SECOND=2,
-             ADM_RUBBER_BAND_GRIPS_MASK=3
-        } ADM_rubberBandFlags;
-
         ADM_QRubberBand(QWidget *parent);
         ~ADM_QRubberBand();
-        void drawGrips(int flags) { mode = (ADM_rubberBandFlags)(flags & ADM_RUBBER_BAND_GRIPS_MASK); }
 private:
-        ADM_rubberBandFlags mode;
         void paintEvent(QPaintEvent *event);
 };
 
 /**
     \fn ADM_rubberControl
-    \brief http://stackoverflow.com/questions/19066804/implementing-resize-handles-on-qrubberband-is-qsizegrip-relevant
+    \brief Movable selection rectangle, resizable by all four corners and all four sides
 */
 class ADM_UIQT46_EXPORT ADM_rubberControl : public QWidget
 {
 public:
+        /* Edges of the selection the user is dragging, see resizeEdges() */
+        enum
+        {
+            ADM_RUBBER_EDGE_NONE   = 0,
+            ADM_RUBBER_EDGE_LEFT   = 1,
+            ADM_RUBBER_EDGE_TOP    = 2,
+            ADM_RUBBER_EDGE_RIGHT  = 4,
+            ADM_RUBBER_EDGE_BOTTOM = 8
+        };
+
         ADM_rubberControl(ADM_flyDialog *fly, QWidget *parent);
         ADM_flyDialog *flyParent;
         int nestedIgnore;
@@ -317,14 +318,26 @@ public:
         {
             rubberband->blockSignals(block);
         }
-        void sizeGripEnable(bool topLeftEnabled, bool bottomRightEnabled);
+        /* Valid within ADM_flyDialog::bandResized: which edges have been moved
+           by the user (combination of ADM_RUBBER_EDGE_xxx). The edges not listed
+           there are guaranteed to be at the same position as before. */
+        int resizeEdges(void) const { return activeEdges; }
+        /* Valid within ADM_flyDialog::bandResized: the corner which should stay
+           fixed when the selection is resized keeping its aspect ratio, as a
+           combination of one horizontal and one vertical ADM_RUBBER_EDGE_xxx.
+           For a corner it is the opposite corner, for a side it is the corner on
+           the opposite side farther from the point where the side was grabbed. */
+        int resizeAnchor(void) const { return activeEdges ? dragAnchor : ADM_RUBBER_EDGE_NONE; }
 private:
         QWidget * rubberControlParent;
-        void *grip1ptr;
-        void *grip2ptr;
         bool drag;
+        int dragEdges;      // edges grabbed at mouse press, 0 = move the whole selection
+        int activeEdges;    // edges reported to bandResized
+        int dragAnchor;     // fixed corner for aspect ratio preserving resize
         QPoint dragOffset;
         QRect dragGeometry;
+        int  hitTest(const QPoint &pos) const;
+        void updateCursor(int edges);
         void resizeEvent(QResizeEvent *);
         void showEvent(QShowEvent *);
 #if QT_VERSION < QT_VERSION_CHECK(6,0,0)
