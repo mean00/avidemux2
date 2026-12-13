@@ -1,0 +1,69 @@
+#version 450
+// Template for an admVkComputeFilter shader (see include/ADM_coreVulkanFilter.h).
+// As is, it copies the picture, resampling it with the sampler when the output
+// size differs from the input size.
+//
+// The shader runs once per output plane (pc.plane: 0 = Y, 1 = U, 2 = V) with one
+// invocation per output texel. Every input plane can be read. Chroma planes are
+// (w + 1) / 2 x (h + 1) / 2. Values are normalized: 16/255 is limited range black.
+
+layout(local_size_x_id = 0, local_size_y_id = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D inY;
+layout(set = 0, binding = 1) uniform sampler2D inU;
+layout(set = 0, binding = 2) uniform sampler2D inV;
+layout(set = 0, binding = 3) uniform writeonly image2D outPlane;
+
+layout(push_constant, std430) uniform Push
+{
+    int plane;      // plane being written
+    int inW, inH;   // size of this plane in the input
+    int outW, outH; // size of this plane in the output
+    int fullRange;  // 1: full (JPEG) range
+    int lumaInW, lumaInH;
+    // Filter parameters follow, e.g.
+    // float strength;
+}
+pc;
+
+// Bilinear (or nearest, as created) sample of the input plane matching the output plane, uv in [0,1]
+float sampleIn(vec2 uv)
+{
+    if (pc.plane == 0)
+        return texture(inY, uv).r;
+    if (pc.plane == 1)
+        return texture(inU, uv).r;
+    return texture(inV, uv).r;
+}
+
+// Exact texel of the input plane matching the output plane, clamped to the plane
+float fetchIn(ivec2 p)
+{
+    p = clamp(p, ivec2(0), ivec2(pc.inW - 1, pc.inH - 1));
+    if (pc.plane == 0)
+        return texelFetch(inY, p, 0).r;
+    if (pc.plane == 1)
+        return texelFetch(inU, p, 0).r;
+    return texelFetch(inV, p, 0).r;
+}
+
+// Black for the plane being written
+float black()
+{
+    if (pc.plane != 0)
+        return 128.0 / 255.0;
+    return pc.fullRange != 0 ? 0.0 : 16.0 / 255.0;
+}
+
+void main()
+{
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.outW || pos.y >= pc.outH)
+        return;
+    float v;
+    if (pc.outW == pc.inW && pc.outH == pc.inH)
+        v = fetchIn(pos); // exact copy
+    else
+        v = sampleIn((vec2(pos) + 0.5) / vec2(pc.outW, pc.outH));
+    imageStore(outPlane, pos, vec4(v));
+}

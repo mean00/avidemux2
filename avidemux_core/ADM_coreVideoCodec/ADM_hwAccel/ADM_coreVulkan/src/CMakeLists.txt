@@ -5,6 +5,8 @@ TARGET_SOURCES(${ADM_LIB} PRIVATE
   ADM_coreVulkanFrame.cpp
   ADM_coreVulkanFuncs.cpp
   ADM_coreVulkanToneMap.cpp
+  ADM_coreVulkanUtil.cpp
+  ADM_coreVulkanFilter.cpp
 )
 # GPU frame conversion / HDR tone mapping needs the compute shader
 IF(GLSLANG_VALIDATOR OR GLSLC)

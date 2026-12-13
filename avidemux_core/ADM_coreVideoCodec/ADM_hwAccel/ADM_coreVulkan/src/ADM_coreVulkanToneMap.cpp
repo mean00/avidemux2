@@ -125,17 +125,6 @@ static const uint8_t swsDither4[8][8] = {
 };
 
 /**
-    \struct admVkBuf
-*/
-struct admVkBuf
-{
-    VkBuffer buf;
-    VkDeviceMemory mem;
-    void *map;
-    VkDeviceSize size;
-};
-
-/**
     \class admVkFrameConverter
 */
 class admVkFrameConverter
@@ -162,6 +151,7 @@ class admVkFrameConverter
     VkCommandPool cmdPool;
     VkCommandBuffer cmd;
     VkFence fence;
+    bool fencePending; ///< a submit signals the fence and was not waited for yet
     admVkBuf params, tables, gamut, gamutStaging, peak, outBuf;
     AVBufferRef *outFrames;
     int outW, outH;
@@ -175,6 +165,7 @@ class admVkFrameConverter
     void destroyBuffer(admVkBuf &b);
     bool ensureOutFrames(AVBufferRef *deviceRef, int w, int h);
     bool submit(int nbWait, AVVkFrame *const *frames, const int *nbImgs, VkResult *result);
+    VkResult waitFence(void);
     void release(void);
 };
 
@@ -195,6 +186,7 @@ admVkFrameConverter::admVkFrameConverter()
     cmdPool = VK_NULL_HANDLE;
     cmd = VK_NULL_HANDLE;
     fence = VK_NULL_HANDLE;
+    fencePending = false;
     memset(&params, 0, sizeof(params));
     memset(&tables, 0, sizeof(tables));
     memset(&gamut, 0, sizeof(gamut));
@@ -218,7 +210,9 @@ void admVkFrameConverter::release(void)
     av_buffer_unref(&outFrames);
     if (!vk)
         return;
-    if (fence)
+    // Only wait for a submit still in flight: the fence is unsignaled when nothing was
+    // submitted yet or when the last submit failed after resetting it, the wait would never return.
+    if (fence && fencePending)
         vk->WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
     destroyBuffer(params);
     destroyBuffer(tables);
@@ -245,6 +239,7 @@ void admVkFrameConverter::release(void)
     if (shader)
         vk->DestroyShaderModule(device, shader, NULL);
     fence = VK_NULL_HANDLE;
+    fencePending = false;
     cmdPool = VK_NULL_HANDLE;
     descPool = VK_NULL_HANDLE;
     sampler = VK_NULL_HANDLE;
@@ -257,59 +252,12 @@ void admVkFrameConverter::release(void)
 
 bool admVkFrameConverter::createBuffer(admVkBuf &b, VkDeviceSize size, VkBufferUsageFlags usage, bool host)
 {
-    destroyBuffer(b);
-    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bci.size = size;
-    bci.usage = usage;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vk->CreateBuffer(device, &bci, NULL, &b.buf) != VK_SUCCESS)
-        return false;
-    VkMemoryRequirements req;
-    vk->GetBufferMemoryRequirements(device, b.buf, &req);
-    int type;
-    if (host)
-        type = admVulkan::findMemoryType(req.memoryTypeBits,
-                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    else
-    {
-        type = admVulkan::findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (type < 0)
-            type = admVulkan::findMemoryType(req.memoryTypeBits, 0);
-    }
-    if (type < 0)
-    {
-        vk->DestroyBuffer(device, b.buf, NULL);
-        b.buf = VK_NULL_HANDLE;
-        return false;
-    }
-    VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = type;
-    if (vk->AllocateMemory(device, &mai, NULL, &b.mem) != VK_SUCCESS)
-    {
-        vk->DestroyBuffer(device, b.buf, NULL);
-        b.buf = VK_NULL_HANDLE;
-        return false;
-    }
-    if (vk->BindBufferMemory(device, b.buf, b.mem, 0) != VK_SUCCESS ||
-        (host && vk->MapMemory(device, b.mem, 0, VK_WHOLE_SIZE, 0, &b.map) != VK_SUCCESS))
-    {
-        destroyBuffer(b);
-        return false;
-    }
-    b.size = size;
-    return true;
+    return admVkCreateBuffer(vk, device, b, size, usage, host);
 }
 
 void admVkFrameConverter::destroyBuffer(admVkBuf &b)
 {
-    if (b.map)
-        vk->UnmapMemory(device, b.mem);
-    if (b.buf)
-        vk->DestroyBuffer(device, b.buf, NULL);
-    if (b.mem)
-        vk->FreeMemory(device, b.mem, NULL);
-    memset(&b, 0, sizeof(b));
+    admVkDestroyBuffer(vk, device, b);
 }
 
 /**
@@ -496,63 +444,20 @@ bool admVkFrameConverter::ensureOutFrames(AVBufferRef *deviceRef, int w, int h)
 */
 bool admVkFrameConverter::submit(int nbFrames, AVVkFrame *const *frames, const int *nbImgs, VkResult *result)
 {
-    VkSemaphoreSubmitInfo waits[6], signals[6];
-    int n = 0;
-    for (int f = 0; f < nbFrames; f++)
-        for (int i = 0; i < nbImgs[f]; i++)
-        {
-            VkSemaphoreSubmitInfo s = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-            s.semaphore = frames[f]->sem[i];
-            s.value = frames[f]->sem_value[i];
-            s.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            waits[n] = s;
-            s.value++;
-            signals[n] = s;
-            n++;
-        }
-    VkCommandBufferSubmitInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-    cbi.commandBuffer = cmd;
-    VkSubmitInfo2 si = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-    si.waitSemaphoreInfoCount = n;
-    si.pWaitSemaphoreInfos = waits;
-    si.commandBufferInfoCount = 1;
-    si.pCommandBufferInfos = &cbi;
-    si.signalSemaphoreInfoCount = n;
-    si.pSignalSemaphoreInfos = signals;
-    vk->ResetFences(device, 1, &fence);
-    admVulkan::lockQueue(qf, 0);
-    VkResult r = vk->QueueSubmit2(queue, 1, &si, fence);
-    admVulkan::unlockQueue(qf, 0);
-    *result = r;
-    if (r != VK_SUCCESS)
-        return false;
-    for (int f = 0; f < nbFrames; f++)
-        for (int i = 0; i < nbImgs[f]; i++)
-            frames[f]->sem_value[i]++;
-    return true;
+    fencePending = admVkSubmitFrames(vk, device, queue, qf, cmd, fence, nbFrames, frames, nbImgs, result);
+    return fencePending;
 }
 
 /**
-    \fn imageBarrier
+    \fn waitFence
+    \brief Wait for the last submit
 */
-static VkImageMemoryBarrier2 imageBarrier(VkImage img, VkImageLayout oldLayout, VkAccessFlags2 srcAccess,
-                                          VkImageLayout newLayout, VkPipelineStageFlags2 dstStage,
-                                          VkAccessFlags2 dstAccess)
+VkResult admVkFrameConverter::waitFence(void)
 {
-    VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = srcAccess;
-    b.dstStageMask = dstStage;
-    b.dstAccessMask = dstAccess;
-    b.oldLayout = oldLayout;
-    b.newLayout = newLayout;
-    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = img;
-    b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    b.subresourceRange.levelCount = 1;
-    b.subresourceRange.layerCount = 1;
-    return b;
+    VkResult r = vk->WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+    if (r == VK_SUCCESS)
+        fencePending = false;
+    return r;
 }
 
 /**
@@ -785,9 +690,10 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
             vk->BeginCommandBuffer(cmd, &cbbi);
             VkImageMemoryBarrier2 bars[2];
             for (int i = 0; i < nbImg; i++)
-                bars[i] = imageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
-                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                bars[i] = admVkImageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
+                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = nbImg;
             di.pImageMemoryBarriers = bars;
@@ -817,7 +723,7 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
             vkfc->unlock_frame(hwfc, vkf);
             if (!sent)
                 break;
-            vr = vk->WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+            vr = waitFence();
             if (vr != VK_SUCCESS)
                 break;
             const uint32_t *pk = (const uint32_t *)peak.map;
@@ -902,13 +808,13 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
         VkImageMemoryBarrier2 bars[5];
         int nb = 0;
         for (int i = 0; i < nbImg; i++)
-            bars[nb++] = imageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
-                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            bars[nb++] = admVkImageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
+                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         for (int i = 0; i < 3; i++)
-            bars[nb++] = imageBarrier(ovk->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovk->access[i],
-                                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
-                                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            bars[nb++] = admVkImageBarrier(ovk->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovk->access[i],
+                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.imageMemoryBarrierCount = nb;
         di.pImageMemoryBarriers = bars;
@@ -985,7 +891,7 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
         if (!sent)
             break;
         // Synchronous: the parameter, LUT and staging buffers are reused by the next frame
-        vr = vk->WaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+        vr = waitFence();
         if (vr != VK_SUCCESS)
             break;
         ok = true;
