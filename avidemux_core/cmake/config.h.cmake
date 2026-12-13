@@ -64,6 +64,8 @@
 #if ${CONFIG_HEADER_TYPE} == ADM_BUILD_QT4
 /* OpenGL detected */
 #cmakedefine USE_OPENGL
+/* Vulkan detected */
+#cmakedefine USE_VULKAN
 #endif
 
 

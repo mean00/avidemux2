@@ -33,6 +33,9 @@ extern VideoRenderBase *spawnSdlRender();
 #if defined(USE_OPENGL)
 extern VideoRenderBase *RenderSpawnQtGl(void);
 #endif
+#ifdef USE_VULKAN
+extern VideoRenderBase *spawnVulkanRender(void);
+#endif
 /**                                                                                                                    \
  *                                                                                                                     \
  *                                                                                                                     \
@@ -97,6 +100,12 @@ VideoRenderBase *spawnCommonRenderer(ADM_RENDER_TYPE preferred, ADM_renderContex
 #if defined(USE_SDL)
     case RENDER_SDL: {
         TRY_RENDERER_SPAWN_ALL(spawnSdlRender, "SDL")
+    }
+    break;
+#endif
+#ifdef USE_VULKAN
+    case RENDER_VULKAN: {
+        TRY_RENDERER_SPAWN_ALL(spawnVulkanRender, "Vulkan")
     }
     break;
 #endif

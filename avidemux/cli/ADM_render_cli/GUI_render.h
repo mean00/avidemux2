@@ -91,6 +91,7 @@ typedef enum
 #ifdef USE_DXVA2
     RENDER_DXVA2 = 6,
 #endif // USE_DXVA2
+    RENDER_VULKAN = 12,
 
     RENDER_LAST
 

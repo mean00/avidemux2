@@ -121,7 +121,7 @@ uint8_t DIA_Preferences(void)
 #endif
 #ifdef USE_NVENC
     bool bnvdec = false;
-    //NOT_WAYLAND(nvDecProbe(), nvdecAvailable);
+    // NOT_WAYLAND(nvDecProbe(), nvdecAvailable);
     bool nvdecAvailable = nvDecProbe();
 #endif
 #ifdef USE_VIDEOTOOLBOX
@@ -559,6 +559,10 @@ uint8_t DIA_Preferences(void)
                                 ,
                                 {RENDER_SDL3, QT_TRANSLATE_NOOP("adm", "SDL3"), NULL}
 #endif
+#ifdef USE_VULKAN
+                                ,
+                                {RENDER_VULKAN, QT_TRANSLATE_NOOP("adm", "Vulkan"), NULL}
+#endif
     };
     diaElemMenu menuVideoMode(&render, QT_TRANSLATE_NOOP("adm", "Video _display:"), NB_ITEMS(videoMode), videoMode);
 #ifdef USE_SDL
@@ -736,19 +740,20 @@ uint8_t DIA_Preferences(void)
     diaElemMenu menuGamutMapHDR(&gamutMappingHDR, QT_TRANSLATE_NOOP("adm", "Default _gamut mapping:"),
                                 NB_ITEMS(gamutMapEntries), gamutMapEntries);
 
-    diaMenuEntry qualityEntries[] = {
-        {ADM_HDR_QUALITY_FAST, QT_TRANSLATE_NOOP("adm", "Fast preview"), NULL},
-        {ADM_HDR_QUALITY_BALANCED, QT_TRANSLATE_NOOP("adm", "Balanced"), NULL},
-        {ADM_HDR_QUALITY_HIGH, QT_TRANSLATE_NOOP("adm", "High (slow)"), NULL}};
-    diaElemMenu menuQualityHDR(&qualityHDR, QT_TRANSLATE_NOOP("adm", "Default _quality:"),
-                               NB_ITEMS(qualityEntries), qualityEntries);
+    diaMenuEntry qualityEntries[] = {{ADM_HDR_QUALITY_FAST, QT_TRANSLATE_NOOP("adm", "Fast preview"), NULL},
+                                     {ADM_HDR_QUALITY_BALANCED, QT_TRANSLATE_NOOP("adm", "Balanced"), NULL},
+                                     {ADM_HDR_QUALITY_HIGH, QT_TRANSLATE_NOOP("adm", "High (slow)"), NULL}};
+    diaElemMenu menuQualityHDR(&qualityHDR, QT_TRANSLATE_NOOP("adm", "Default _quality:"), NB_ITEMS(qualityEntries),
+                               qualityEntries);
 
-    diaElemToggle togglePeakDetectionHDR(&peakDetectionHDR, QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection by default"));
+    diaElemToggle togglePeakDetectionHDR(&peakDetectionHDR,
+                                         QT_TRANSLATE_NOOP("adm", "Dynamic _peak detection by default"));
 
     ELEM_TYPE_FLOAT dTargetLumHDR = targetLumHDR;
-    diaElemFloatResettable floatTargetLumHDR(&dTargetLumHDR, QT_TRANSLATE_NOOP("adm", "Target peak luminance (nits):"),
-                                             50., 1000., DEFAULT_TARGET_LUMINANCE_HDR,
-                                             QT_TRANSLATE_NOOP("adm", "Luminance of SDR white. 203 nits maps the HDR reference white to SDR white."));
+    diaElemFloatResettable floatTargetLumHDR(
+        &dTargetLumHDR, QT_TRANSLATE_NOOP("adm", "Target peak luminance (nits):"), 50., 1000.,
+        DEFAULT_TARGET_LUMINANCE_HDR,
+        QT_TRANSLATE_NOOP("adm", "Luminance of SDR white. 203 nits maps the HDR reference white to SDR white."));
 
     diaElemFrame frameHDR(QT_TRANSLATE_NOOP("adm", "HDR tone mapping"));
     frameHDR.swallow(&menuToneMapHDR);
@@ -761,8 +766,7 @@ uint8_t DIA_Preferences(void)
 #ifdef USE_LIBPOSTPROC
         &framePP,
 #endif
-        &frameHDR
-    };
+        &frameHDR};
     diaElemTabs tabPostProc(QT_TRANSLATE_NOOP("adm", "Post-Processing"), NB_ELEM(diaPostProc), diaPostProc);
 
     /* Display */

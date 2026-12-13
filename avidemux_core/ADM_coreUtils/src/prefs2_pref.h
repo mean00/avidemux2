@@ -67,7 +67,7 @@ static optionDesc myOptions[] = {
     {MESSAGE_LEVEL, "message_level", ADM_param_uint32_t, "2", 0, 2},
     {AUDIO_DEVICE_AUDIODEVICE, "audio_device.audiodevice", ADM_param_stdstring, "ALSA", 0, 0},
     {AUDIO_DEVICE_ALSA_DEVICE, "audio_device.alsa_device", ADM_param_stdstring, "dmix", 0, 0},
-    {VIDEODEVICE, "videodevice", ADM_param_uint32_t, "0", 0, 11},
+    {VIDEODEVICE, "videodevice", ADM_param_uint32_t, "0", 0, 12},
     {PRIORITY_ENCODING, "priority.encoding", ADM_param_uint32_t, "3", 0, 4},
     {PRIORITY_PLAYBACK, "priority.playback", ADM_param_uint32_t, "0", 0, 4},
     {DEFAULT_POSTPROC_TYPE, "Default.postproc_type", ADM_param_uint32_t, "0", 0, 7},
