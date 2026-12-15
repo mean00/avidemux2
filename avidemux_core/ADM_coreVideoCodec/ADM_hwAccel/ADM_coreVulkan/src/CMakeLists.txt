@@ -7,12 +7,14 @@ TARGET_SOURCES(${ADM_LIB} PRIVATE
   ADM_coreVulkanToneMap.cpp
   ADM_coreVulkanUtil.cpp
   ADM_coreVulkanFilter.cpp
+  ADM_coreVulkanEncPrep.cpp
 )
-# GPU frame conversion / HDR tone mapping needs the compute shader
+# GPU frame conversion / HDR tone mapping and the encoder feed need their compute shaders
 IF(GLSLANG_VALIDATOR OR GLSLC)
   INCLUDE(admVulkanShaders)
   TARGET_SOURCES(${ADM_LIB} PRIVATE ADM_coreVulkanToneMapCore.cpp)
-  ADM_VULKAN_SHADERS(${ADM_LIB} ${CMAKE_CURRENT_BINARY_DIR}/vkshaders ${CMAKE_CURRENT_SOURCE_DIR}/shaders/tm.comp)
+  ADM_VULKAN_SHADERS(${ADM_LIB} ${CMAKE_CURRENT_BINARY_DIR}/vkshaders ${CMAKE_CURRENT_SOURCE_DIR}/shaders/tm.comp
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/encprep.comp)
   TARGET_COMPILE_DEFINITIONS(${ADM_LIB} PRIVATE ADM_VK_FRAME_CONVERTER)
 ENDIF()
 # libvulkan is never linked: every entry point comes from FFmpeg's get_proc_addr

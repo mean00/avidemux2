@@ -12,6 +12,8 @@ extern const ADM_paramList ffvulkanenc_encoder_param[]={
  {"gopsize",offsetof(ffvulkanenc_encoder,gopsize),"uint32_t",ADM_param_uint32_t},
  {"bframes",offsetof(ffvulkanenc_encoder,bframes),"uint32_t",ADM_param_uint32_t},
  {"refs",offsetof(ffvulkanenc_encoder,refs),"uint32_t",ADM_param_uint32_t},
+ {"scenecut",offsetof(ffvulkanenc_encoder,scenecut),"uint32_t",ADM_param_uint32_t},
+ {"min_keyint",offsetof(ffvulkanenc_encoder,min_keyint),"uint32_t",ADM_param_uint32_t},
  {"cabac",offsetof(ffvulkanenc_encoder,cabac),"bool",ADM_param_bool},
 {NULL,0,NULL}
 };

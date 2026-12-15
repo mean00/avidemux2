@@ -14,6 +14,7 @@
 #pragma once
 #include "ADM_coreVideoEncoderFFmpeg.h"
 #include "ffvulkanenc.h"
+#include "ADM_vkEncSceneCut.h"
 
 // Rate control
 enum
@@ -92,6 +93,8 @@ enum
         250,                   /* gopsize */                                                                           \
         0,                     /* bframes */                                                                           \
         0,                     /* refs */                                                                              \
+        40,                    /* scenecut */                                                                          \
+        8,                     /* min_keyint */                                                                        \
         true                   /* cabac */                                                                             \
     }
 
@@ -103,6 +106,12 @@ class ADM_ffVulkanEncoder : public ADM_coreVideoEncoderFFmpeg
   protected:
     AVFrame *swFrame;
     AVFrame *hwFrame;
+    admVkEncodePrep *gpuFeed;  ///< NULL: Vulkan frames are downloaded and uploaded again
+    ADM_vkEncSceneCut *sceneCut; ///< NULL: IDRs at fixed intervals only
+    vkSceneStats *stats;
+    uint32_t nbGpu, nbCpu;     ///< pictures fed through each path
+
+    bool feedCpu(void);
 
     virtual bool preEncode(void);
     virtual bool configureContext(void);

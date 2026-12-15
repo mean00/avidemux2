@@ -11,6 +11,9 @@
       - bilinear resampling vs swscale bilinear on a smooth picture (PSNR),
       - the frame converter (shares the submit / barrier / buffer helpers):
         8 bit NV12 -> YUV420P must be bit-exact,
+      - the encoder feed (admVulkan::prepareEncodeFrame): YUV420P Vulkan frame ->
+        NV12 encoder frame bit-exact, scene statistics equal to a CPU reference
+        built from the definition in ADM_coreVulkan.h, software images refused,
       - no Vulkan frame reference left at the end.
     Exit code: 0 all passed, 1 a check failed, 77 no usable Vulkan device (skip).
  ***************************************************************************/
@@ -285,6 +288,130 @@ static void converterCase(int w, int h)
     printf("  converter %dx%d NV12 -> YUV420P checked\n", w, h);
 }
 
+/// CPU reference of the encoder feed statistics, from the definition in ADM_coreVulkan.h
+static void refStats(ADMImage *img, int tw, int th, uint16_t *thumb, uint32_t *hist)
+{
+    const int w = img->_width, h = img->_height;
+    const uint8_t *base = img->GetReadPtr(PLANAR_Y);
+    const int pitch = img->GetPitch(PLANAR_Y);
+    memset(hist, 0, ADM_VK_ENCPREP_HIST_BINS * sizeof(uint32_t));
+    for (int cy = 0; cy < th; cy++)
+        for (int cx = 0; cx < tw; cx++)
+        {
+            uint32_t sum = 0, n = 0;
+            for (int y = cy * h / th; y < (cy + 1) * h / th; y += 2)
+                for (int x = cx * w / tw; x < (cx + 1) * w / tw; x += 2)
+                {
+                    const uint32_t v = base[y * pitch + x];
+                    sum += v;
+                    n++;
+                    hist[v >> 3]++;
+                }
+            thumb[cy * tw + cx] = n ? (uint16_t)((sum * 16 + n / 2) / n) : 0;
+        }
+}
+
+/// Encoder feed: YUV420P Vulkan frame -> NV12 frame of an encoder-like frames context + statistics
+static void encPrepCase(int w, int h)
+{
+    enum
+    {
+        TW = 64,
+        TH = 36
+    };
+    AVBufferRef *dev = admVulkan::getDeviceRef();
+    AVBufferRef *fr = dev ? av_hwframe_ctx_alloc(dev) : NULL;
+    av_buffer_unref(&dev);
+    CHECK(fr, "encoder feed: frames context");
+    if (!fr)
+        return;
+    AVHWFramesContext *fc = (AVHWFramesContext *)fr->data;
+    fc->format = AV_PIX_FMT_VULKAN;
+    fc->sw_format = AV_PIX_FMT_NV12;
+    fc->width = w;
+    fc->height = h;
+    // like the encoders: usage and flags chosen by hwcontext_vulkan
+    if (av_hwframe_ctx_init(fr) < 0)
+    {
+        CHECK(false, "encoder feed %dx%d: cannot init the NV12 frames context", w, h);
+        av_buffer_unref(&fr);
+        return;
+    }
+    admVkEncodePrep *prep = admVulkan::createEncodePrep(fr, TW, TH);
+    CHECK(prep, "encoder feed %dx%d: cannot create", w, h);
+    if (!prep)
+    {
+        av_buffer_unref(&fr);
+        return;
+    }
+    for (int round = 0; round < 3; round++) // pool reuse, different pictures
+    {
+        ADMImageDefault src(w, h), vin(w, h);
+        fill(&src, round == 1, 100 + round);
+        src._range = round == 2 ? ADM_COL_RANGE_JPEG : ADM_COL_RANGE_MPEG;
+        if (!makeVulkanImage(&src, AV_PIX_FMT_YUV420P, &vin))
+        {
+            CHECK(false, "encoder feed: cannot make a YUV420P frame");
+            continue;
+        }
+        vin.copyInfo(&src);
+        AVFrame *dst = av_frame_alloc();
+        AVFrame *sw = av_frame_alloc();
+        uint16_t thumb[TW * TH], rthumb[TW * TH];
+        uint32_t hist[ADM_VK_ENCPREP_HIST_BINS], rhist[ADM_VK_ENCPREP_HIST_BINS];
+        bool ok = av_hwframe_get_buffer(fr, dst, 0) >= 0;
+        CHECK(ok, "encoder feed: get buffer");
+        if (ok)
+        {
+            ok = admVulkan::prepareEncodeFrame(prep, &vin, dst, thumb, hist);
+            CHECK(ok, "encoder feed %dx%d round %d: prepare failed", w, h, round);
+        }
+        if (ok)
+        {
+            CHECK(vin.refType == ADM_HW_VULKAN, "encoder feed: the source was downloaded");
+            CHECK(dst->color_range == (round == 2 ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG), "encoder feed: range");
+            ok = av_hwframe_transfer_data(sw, dst, 0) >= 0 && sw->format == AV_PIX_FMT_NV12;
+            CHECK(ok, "encoder feed: download of the NV12 frame");
+        }
+        if (ok)
+        {
+            long bad = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    bad += sw->data[0][y * sw->linesize[0] + x] !=
+                           src.GetReadPtr(PLANAR_Y)[y * src.GetPitch(PLANAR_Y) + x];
+            for (int y = 0; y < h / 2; y++)
+                for (int x = 0; x < w / 2; x++)
+                {
+                    bad += sw->data[1][y * sw->linesize[1] + 2 * x] !=
+                           src.GetReadPtr(PLANAR_U)[y * src.GetPitch(PLANAR_U) + x];
+                    bad += sw->data[1][y * sw->linesize[1] + 2 * x + 1] !=
+                           src.GetReadPtr(PLANAR_V)[y * src.GetPitch(PLANAR_V) + x];
+                }
+            CHECK(bad == 0, "encoder feed %dx%d round %d: NV12 not exact (%ld samples)", w, h, round, bad);
+            refStats(&src, TW, TH, rthumb, rhist);
+            CHECK(!memcmp(thumb, rthumb, sizeof(thumb)), "encoder feed %dx%d round %d: thumbnail differs", w, h,
+                  round);
+            CHECK(!memcmp(hist, rhist, sizeof(hist)), "encoder feed %dx%d round %d: histogram differs", w, h, round);
+        }
+        av_frame_free(&sw);
+        av_frame_free(&dst);
+        vin.hwDecRefCount();
+    }
+    {
+        // A software image is not for the GPU feed: the encoder uploads it itself
+        ADMImageDefault src(w, h);
+        fill(&src, false, 1);
+        AVFrame *dst = av_frame_alloc();
+        if (av_hwframe_get_buffer(fr, dst, 0) >= 0)
+            CHECK(!admVulkan::prepareEncodeFrame(prep, &src, dst, NULL, NULL), "encoder feed: software image taken");
+        av_frame_free(&dst);
+    }
+    admVulkan::destroyEncodePrep(prep);
+    av_buffer_unref(&fr);
+    printf("  encoder feed %dx%d checked\n", w, h);
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -321,6 +448,9 @@ int main(int argc, char **argv)
             resizeCase(linear, 640, 360, 1280, 720);
             resizeCase(linear, 720, 576, 1024, 576);
             converterCase(640, 360);
+            encPrepCase(640, 360);
+            encPrepCase(642, 362); // width not a multiple of 4
+            encPrepCase(1920, 1080);
         }
         delete nearest;
         delete linear;

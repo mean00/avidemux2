@@ -69,6 +69,10 @@ ADM_ffVulkanEncoder::ADM_ffVulkanEncoder(ADM_coreVideoFilter *src, bool globalHe
     ADM_info(VKENC_TAG " Creating.\n");
     swFrame = NULL;
     hwFrame = NULL;
+    gpuFeed = NULL;
+    sceneCut = NULL;
+    stats = NULL;
+    nbGpu = nbCpu = 0;
 }
 
 /**
@@ -77,6 +81,16 @@ ADM_ffVulkanEncoder::ADM_ffVulkanEncoder(ADM_coreVideoFilter *src, bool globalHe
 ADM_ffVulkanEncoder::~ADM_ffVulkanEncoder()
 {
     ADM_info(VKENC_TAG " Destroying.\n");
+    if (nbGpu || nbCpu)
+        ADM_info(VKENC_TAG " Pictures fed from the GPU: %u, from the CPU: %u\n", nbGpu, nbCpu);
+    if (sceneCut)
+        ADM_info(VKENC_TAG " IDRs forced on scene cuts: %u\n", sceneCut->nbForced());
+    delete sceneCut;
+    sceneCut = NULL;
+    delete stats;
+    stats = NULL;
+    admVulkan::destroyEncodePrep(gpuFeed);
+    gpuFeed = NULL;
     if (swFrame)
         av_frame_free(&swFrame);
     if (hwFrame)
@@ -186,8 +200,17 @@ bool ADM_ffVulkanEncoder::configureContext(void)
         return false;
     }
     _context->hw_frames_ctx = framesRef; // ownership moves to the codec context
+    // Vulkan frames (decoder, Vulkan filters) go to the encoder without a round trip through system memory
+    gpuFeed = admVulkan::createEncodePrep(_context->hw_frames_ctx, VKSC_THUMB_W, VKSC_THUMB_H);
 
+    // With scene-cut detection, the GOP size is the maximum distance between two IDRs
     _context->gop_size = cfg->gopsize;
+    if (cfg->scenecut && cfg->gopsize > 1)
+    {
+        uint32_t minGop = cfg->min_keyint < cfg->gopsize ? cfg->min_keyint : cfg->gopsize - 1;
+        sceneCut = new ADM_vkEncSceneCut(cfg->scenecut, minGop, cfg->gopsize);
+        stats = new vkSceneStats;
+    }
     _context->refs = cfg->refs;
     _context->max_b_frames = cfg->bframes;
 #if !defined(H265_ENCODER) && !defined(AV1_ENCODER)
@@ -264,9 +287,11 @@ bool ADM_ffVulkanEncoder::configureContext(void)
                 s += ", ";
             s += std::string(t->key) + "=" + t->value;
         }
-        ADM_info(VKENC_TAG " Options: %s ; bit_rate=%" PRId64 " max_rate=%" PRId64 " gop=%d refs=%d bframes=%d\n",
+        ADM_info(VKENC_TAG " Options: %s ; bit_rate=%" PRId64 " max_rate=%" PRId64
+                           " gop=%d refs=%d bframes=%d scenecut=%u min_gop=%u gpu_feed=%d\n",
                  s.c_str(), (int64_t)_context->bit_rate, (int64_t)_context->rc_max_rate, _context->gop_size,
-                 _context->refs, _context->max_b_frames);
+                 _context->refs, _context->max_b_frames, sceneCut ? cfg->scenecut : 0,
+                 sceneCut ? cfg->min_keyint : 0, gpuFeed ? 1 : 0);
     }
 
     swFrame = av_frame_alloc();
@@ -302,8 +327,41 @@ bool ADM_ffVulkanEncoder::setup(void)
 }
 
 /**
+    \fn feedCpu
+    \brief Software path: (download), convert to NV12, upload into hwFrame. Scene statistics on the CPU.
+*/
+bool ADM_ffVulkanEncoder::feedCpu(void)
+{
+    if (image->refType != ADM_HW_NONE && !image->hwDownloadFromRef())
+    {
+        ADM_warning(VKENC_TAG " Cannot download the picture\n");
+        return false;
+    }
+    if (sceneCut)
+    {
+        if (ADM_vkEncSceneCut::buildStats(image, stats))
+            hwFrame->pict_type = sceneCut->isCut(stats) ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+        else
+            sceneCut->skip();
+    }
+    if (av_frame_make_writable(swFrame) < 0)
+        return false;
+    image->convertToNV12(swFrame->data[0], swFrame->data[1], swFrame->linesize[0], swFrame->linesize[1]);
+    int err = av_hwframe_transfer_data(hwFrame, swFrame, 0);
+    if (err < 0)
+    {
+        CLEARTEXT(err)
+        ADM_warning(VKENC_TAG " Upload failed (%d, %s)\n", err, buf);
+        return false;
+    }
+    hwFrame->color_range = image->_range == ADM_COL_RANGE_JPEG ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    nbCpu++;
+    return true;
+}
+
+/**
     \fn preEncode
-    \brief Get the next picture and upload it into a Vulkan frame
+    \brief Get the next picture into a Vulkan frame of the encoder, decide whether it starts a new scene
 */
 bool ADM_ffVulkanEncoder::preEncode(void)
 {
@@ -320,15 +378,8 @@ bool ADM_ffVulkanEncoder::preEncode(void)
                   image->_width, image->_height);
         return false;
     }
-    // A GPU frame could come straight from the decoder when no filter is used
-    if (image->refType != ADM_HW_NONE)
-        image->hwDownloadFromRef();
 
-    if (av_frame_make_writable(swFrame) < 0)
-        return false;
-    image->convertToNV12(swFrame->data[0], swFrame->data[1], swFrame->linesize[0], swFrame->linesize[1]);
-
-    av_frame_unref(hwFrame);
+    av_frame_unref(hwFrame); // also clears pict_type
     int err = av_hwframe_get_buffer(_context->hw_frames_ctx, hwFrame, 0);
     if (err < 0)
     {
@@ -336,14 +387,21 @@ bool ADM_ffVulkanEncoder::preEncode(void)
         ADM_warning(VKENC_TAG " Cannot get a hw frame (%d, %s)\n", err, buf);
         return false;
     }
-    err = av_hwframe_transfer_data(hwFrame, swFrame, 0);
-    if (err < 0)
+    // A Vulkan frame (decoder without filters, Vulkan filters) is converted in place on the GPU
+    bool fed = false;
+    if (gpuFeed && image->refType == ADM_HW_VULKAN &&
+        admVulkan::prepareEncodeFrame(gpuFeed, image, hwFrame, stats ? stats->thumb : NULL,
+                                      stats ? stats->hist : NULL))
     {
-        CLEARTEXT(err)
-        ADM_warning(VKENC_TAG " Upload failed (%d, %s)\n", err, buf);
-        return false;
+        if (!nbGpu)
+            ADM_info(VKENC_TAG " Pictures are fed from the GPU\n");
+        nbGpu++;
+        if (sceneCut)
+            hwFrame->pict_type = sceneCut->isCut(stats) ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+        fed = true;
     }
-    hwFrame->color_range = image->_range == ADM_COL_RANGE_JPEG ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    if (!fed && !feedCpu())
+        return false;
 
     uint64_t p = image->Pts;
     queueOfDts.push_back(p);
@@ -469,7 +527,12 @@ bool ffVulkanEncConfigure(void)
     diaElemToggle cabac(PX(cabac), QT_TRANSLATE_NOOP("ffvulkanenc", "CABAC entropy coding"));
 #endif
 
-    diaElemUInteger gopSize(PX(gopsize), QT_TRANSLATE_NOOP("ffvulkanenc", "GOP size:"), 1, 1000);
+    diaElemUInteger gopSize(PX(gopsize), QT_TRANSLATE_NOOP("ffvulkanenc", "Maximum GOP size:"), 1, 1000);
+    if (conf->scenecut > 100)
+        conf->scenecut = 100;
+    diaElemUInteger sceneCut(PX(scenecut), QT_TRANSLATE_NOOP("ffvulkanenc", "Scene cut sensitivity (0 = off):"), 0,
+                             100);
+    diaElemUInteger minGop(PX(min_keyint), QT_TRANSLATE_NOOP("ffvulkanenc", "Minimum GOP size:"), 1, 1000);
     diaElemUInteger bFrames(PX(bframes), QT_TRANSLATE_NOOP("ffvulkanenc", "Maximum consecutive B-frames:"), 0, 4);
     uint32_t maxRefs = (haveCaps && caps.maxRefs) ? caps.maxRefs : 16;
     if (conf->refs > maxRefs)
@@ -518,6 +581,8 @@ bool ffVulkanEncConfigure(void)
 
     diaElemFrame gopFrame(QT_TRANSLATE_NOOP("ffvulkanenc", "GOP"));
     gopFrame.swallow(&gopSize);
+    gopFrame.swallow(&sceneCut);
+    gopFrame.swallow(&minGop);
     gopFrame.swallow(&bFrames);
     gopFrame.swallow(&refs);
 

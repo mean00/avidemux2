@@ -17,6 +17,8 @@ json.addUint32("content",key->content);
 json.addUint32("gopsize",key->gopsize);
 json.addUint32("bframes",key->bframes);
 json.addUint32("refs",key->refs);
+json.addUint32("scenecut",key->scenecut);
+json.addUint32("min_keyint",key->min_keyint);
 json.addBool("cabac",key->cabac);
 return json.dumpToFile(file);
 };

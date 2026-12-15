@@ -14,5 +14,7 @@ uint32_t content;
 uint32_t gopsize;
 uint32_t bframes;
 uint32_t refs;
+uint32_t scenecut;
+uint32_t min_keyint;
 bool cabac;
 }ffvulkanenc_encoder;

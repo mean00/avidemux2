@@ -4,7 +4,7 @@ INCLUDE_DIRECTORIES(${ADM_HEADER_DIR}/ADM_coreVulkan ${VULKAN_INCLUDE_DIR})
 
 MACRO(DEFINE_VID_ENCODER codec)
   SET(outName ADM_ve_ffVulkan${codec})
-  ADD_VIDEO_ENCODER(${outName} ffVulkanEncPlugin.cpp ADM_ffVulkanEnc.cpp)
+  ADD_VIDEO_ENCODER(${outName} ffVulkanEncPlugin.cpp ADM_ffVulkanEnc.cpp ADM_vkEncSceneCut.cpp)
   IF("${codec}" STREQUAL "HEVC")
     TARGET_COMPILE_DEFINITIONS(${outName} PUBLIC H265_ENCODER)
   ELSEIF("${codec}" STREQUAL "AV1")

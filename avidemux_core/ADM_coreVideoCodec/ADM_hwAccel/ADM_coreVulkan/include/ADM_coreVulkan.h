@@ -30,6 +30,10 @@ struct AVBufferRef;
 struct AVFrame;
 class ADMImage;
 class admVkFrameConverter;
+class admVkEncodePrep;
+
+/// Bins of the luma histogram of the encoder feed statistics (luma >> 3)
+#define ADM_VK_ENCPREP_HIST_BINS 32
 
 /**
     \struct admVkEncodeCaps
@@ -112,6 +116,21 @@ ADM_COREVULKAN6_EXPORT void destroyFrameConverter(admVkFrameConverter *converter
 /// Returns false if the frame cannot be converted on the GPU: the caller falls back to a download.
 ADM_COREVULKAN6_EXPORT bool convertFrame(admVkFrameConverter *converter, struct AVFrame *in, const ADMImage *tags,
                                          struct AVFrame *out, bool *toneMapped);
+/// GPU feed of the Vulkan encoders. encFrames: the encoder's NV12 frames context (even size, TRANSFER_DST usage).
+/// thumbW x thumbH (<= 256 each): size of the scene-cut thumbnail. NULL if unavailable (no compute, no shader
+/// compiler, frames that cannot be written by a copy): the encoder then downloads and uploads.
+ADM_COREVULKAN6_EXPORT admVkEncodePrep *createEncodePrep(AVBufferRef *encFrames, int thumbW, int thumbH);
+ADM_COREVULKAN6_EXPORT void destroyEncodePrep(admVkEncodePrep *prep);
+/// Turn src, an ADM_HW_VULKAN image holding a YUV420P frame of the encoder's size, into the NV12 frame dst
+/// (from encFrames, e.g. av_hwframe_get_buffer) without leaving the GPU. dst->color_range is set from src.
+/// If not NULL, also computes the scene-cut statistics of the luma plane:
+///   thumb: thumbW * thumbH cells, cell (cx, cy) covers x in [cx * w / thumbW, (cx + 1) * w / thumbW) and
+///          y in [cy * h / thumbH, (cy + 1) * h / thumbH); its value is the mean of the luma samples at every
+///          2nd column and every 2nd row from the cell origin, in 1/16 units, rounded: (sum * 16 + n / 2) / n
+///   hist:  ADM_VK_ENCPREP_HIST_BINS counts of (luma >> 3) over the same samples.
+/// Returns false if src cannot be used this way: the caller falls back to the download / upload path.
+ADM_COREVULKAN6_EXPORT bool prepareEncodeFrame(admVkEncodePrep *prep, ADMImage *src, struct AVFrame *dst,
+                                               uint16_t *thumb, uint32_t *hist);
 } // namespace admVulkan
 
 /// For main.cpp listOfHwCleanup
