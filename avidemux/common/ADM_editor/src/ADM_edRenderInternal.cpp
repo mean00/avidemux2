@@ -395,6 +395,8 @@ bool ADM_Composer::decompressImage(ADMImage *out,ADMCompressedImage *in,uint32_t
     }
 
     tmpImage->_pixfrmt=ADM_PIXFRMT_YV12;
+    tmpImage->_srcPixfrmt=ADM_PIXFRMT_INVALID; // set by decoders that convert their output
+    tmpImage->_srcColorSpace=ADM_COL_SPC_UNSPECIFIED;
 
     aviColorInfo info;
     demuxer->getColorInfo(&info);
@@ -429,6 +431,11 @@ bool ADM_Composer::decompressImage(ADMImage *out,ADMCompressedImage *in,uint32_t
         _blankImageForInfo = new ADMImageRef(tmpImage->_width,tmpImage->_height);
         _blankImageForInfo->copyInfo(tmpImage);
         _blankImageForInfo->_pixfrmt = tmpImage->_pixfrmt;
+        if (tmpImage->_srcPixfrmt != ADM_PIXFRMT_INVALID) // the decoder converted the image: report the source
+        {
+            _blankImageForInfo->_pixfrmt = tmpImage->_srcPixfrmt;
+            _blankImageForInfo->_colorSpace = tmpImage->_srcColorSpace;
+        }
     }
     
     aprintf("[::Decompress] in:%" PRIu64" out:%" PRIu64" flags:%x\n",in->demuxerPts,out->Pts,out->flags);

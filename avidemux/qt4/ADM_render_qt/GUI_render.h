@@ -75,6 +75,7 @@ typedef enum
     RENDER_DEFAULT = 9,
     RENDER_GTK = 10,
     RENDER_SDL3 = 11,
+    RENDER_VULKAN = 12,
     RENDER_LAST
 } ADM_RENDER_TYPE;
 /**

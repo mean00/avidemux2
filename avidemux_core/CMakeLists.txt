@@ -40,6 +40,7 @@ INCLUDE(admCheckFtello)
 INCLUDE(admAsNeeded)
 INCLUDE(admCheckVDPAU)
 INCLUDE(admCheckLibVA)
+INCLUDE(admCheckVulkan)
 INCLUDE(admCheckVideoToolbox)
 INCLUDE(admCheckSqlLite)
 
@@ -70,10 +71,12 @@ checkSqlite3()
 
 IF(WIN32) # AND NOT MSVC)
   INCLUDE(admCheckDxva2)
+  checkVulkan()
 ELSE()
   IF(UNIX AND NOT APPLE)  # linux /bsd/...
     checkVDPAU()
     checkLibVA()
+    checkVulkan()
   ELSE() # Apple
     checkVideoToolbox()
     # Silence missing nullability specifier warnings on macOS
@@ -170,6 +173,13 @@ IF(USE_DXVA2)
 ENDIF()
 IF(USE_VIDEOTOOLBOX)
   ADM_INSTALL_INCLUDE_FOLDER("${HW_ACCEL_FOLDER}/ADM_coreVideoToolbox/include/" ADM_coreVideoToolbox)
+ENDIF()
+IF(USE_VULKAN)
+  ADM_INSTALL_INCLUDE_FOLDER("${HW_ACCEL_FOLDER}/ADM_coreVulkan/include/" ADM_coreVulkan)
+  # Khronos headers, needed by plugins including libavutil/hwcontext_vulkan.h
+  INSTALL(DIRECTORY "${VULKAN_INCLUDE_DIR}/"
+    DESTINATION ${AVIDEMUX_INSTALL_INCLUDE_DIR}/avidemux/${AVIDEMUX_MAJOR_MINOR}/vulkan_headers
+    COMPONENT dev)
 ENDIF()
 
 ADM_INSTALL_CMAKE_FOLDER("${AVIDEMUX_CORE_SOURCE_DIR}/cmake")

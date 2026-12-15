@@ -36,6 +36,12 @@ unset PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_SYSTEM_LIBRARY_PATH
 # *are* the compile line, so the base MSVC flags have to be exported here.
 export CFLAGS="-DWIN32 -D_WINDOWS"
 export CXXFLAGS="-DWIN32 -D_WINDOWS /EHsc"
+# Vulkan: the headers are downloaded at configure time. The Vulkan video
+# renderer and the GPU frame conversion / HDR tone mapping of the Vulkan
+# decoder need a shader compiler, found in
+# $VCPKG_ROOT/installed/x64-windows/tools/glslang
+# (vcpkg install glslang:x64-windows) or in the LunarG SDK ($VULKAN_SDK).
+# Without one they are left out (the decoder then converts on the CPU).
 
 build_modules() {
   local folder_name=$1

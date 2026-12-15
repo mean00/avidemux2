@@ -37,6 +37,7 @@ RUN apt-get install -y \
     curl \
     cmake \
     flex \
+    glslang-tools \
     git \
     git-lfs \
     gperf \

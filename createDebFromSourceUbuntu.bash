@@ -23,7 +23,7 @@ install_deps() {
   # gcc, g++ and make get installed as dependencies of build-essential
   sudo apt-get update && sudo apt-get install build-essential cmake pkg-config nasm yasm \
     libsqlite3-dev \
-    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev \
+    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev glslang-tools \
     libasound2-dev libpulse-dev \
     qt6-base-dev qt6-l10n-tools \
     libx264-dev libxvidcore-dev \

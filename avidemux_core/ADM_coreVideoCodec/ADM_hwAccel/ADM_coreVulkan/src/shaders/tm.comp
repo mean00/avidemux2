@@ -1,0 +1,600 @@
+#version 450
+/***************************************************************************
+    tm.comp: Vulkan frame converter (ADM_coreVulkanToneMap.cpp)
+
+    Decoded NV12 / P010 / P012 frame -> 8 bit YUV420P, either
+      - copied (8 bit sources),
+      - reduced to 8 bit like swscale's unscaled planar copy (ordered dither),
+      - or HDR tone mapped like ADMToneMapper (ADM_toneMapper.cpp) at High
+        quality: Lanczos chroma, the colour mapping evaluated for every pixel
+        (evalPixel, no 3D LUT), [1 2 1] 4:2:0 chroma filter, blue noise dither.
+    PASS 1 measures the peak (16x16 work groups, like the CPU tone mapper).
+
+    The plain conversion and the peak measurement keep the operation order of
+    the C code ('precise': no fused multiply-add) and match the CPU exactly.
+ ***************************************************************************/
+
+layout(constant_id = 0) const uint PASS = 0u; // 0: convert, 1: peak measurement
+layout(local_size_x_id = 1, local_size_y_id = 2) in;
+
+layout(set = 0, binding = 0) uniform sampler2D srcLuma;   // R8 / R16, texelFetch only
+layout(set = 0, binding = 1) uniform sampler2D srcChroma; // RG8 / RG16 (interleaved CbCr)
+
+// Must match admVkTmParams (ADM_coreVulkanToneMap.cpp)
+layout(std430, set = 0, binding = 2) readonly buffer ParamsBuf
+{
+    uint w, h, cw, ch;
+    uint bits, readShift, mode, flags;
+    float yScale, yOffset, cScale, cOffset;
+    float crR, cbG, crG, cbB;
+    int hBase0, hBase1, vBase0, vBase1;
+    float hW[12];
+    float vW[12];
+    uint dec, mw, mh, blocksX;
+    float lumaSpace0, lumaSpace1, lumaSpace2, hlgMax;
+    float spaceMat[9];
+    float hlgGamma, hlgLift, texMax;
+    float lumaSrc0, lumaSrc1, lumaSrc2;
+    uint pitchY; // in uints
+    uint pitchC; // in uints
+    uint offU, offV;   // in uints
+    uint ditherShift;  // plain mode: source bits - 8
+    // colour mapping (FrameParams)
+    uint toneMode;     // 0: tone curve table, 1: clip, 2: linear
+    float fastMat[9], rgb2lms[9], lms2rgbSrc[9], lms2rgbOut[9];
+    float mclip, mNorm;
+    float linA, linB, linC, linD;
+    float inMin, inMax;
+    float flare, kneeIn, invKneeGain, film, exposure;
+    float gMinLuma, gMaxLuma;
+    float dstAInv, dstB;
+    float toneLut[256];
+} P;
+
+// Gamut LUT (gamut_map_ipt), H x C x I x 3, I fastest
+layout(std430, set = 0, binding = 3) readonly buffer GamutBuf { float gamutLut[]; };
+
+// Must match admVkTmTables
+layout(std430, set = 0, binding = 4) readonly buffer Tables
+{
+    float bn[4096];       // blue noise [0,1)
+    float pqEotf[4098];   // fast_pq_eotf table
+    float pqInvLog[8194]; // fast_pq_eotf_inv_log table
+    float pqInvZero;
+    uint dith[128];       // swscale ordered dither: shift 2 (64), shift 4 (64)
+} T;
+
+layout(std430, set = 0, binding = 5) writeonly buffer OutBuf { uint outData[]; };
+
+layout(std430, set = 0, binding = 6) buffer PeakBuf
+{
+    uint hist[64];
+    uint rec[]; // 6 per work group: sumPq, sumLin, maxPq, maxRgb, black, count
+} K;
+
+const uint MODE_COPY8 = 0u, MODE_DITHER = 1u, MODE_TONEMAP = 2u;
+const uint FLAG_HIST = 1u, FLAG_PQ = 2u, FLAG_MAST = 4u, FLAG_FULLRANGE = 8u, FLAG_TONE = 16u, FLAG_GAMUT = 32u;
+const float SDR_WHITE = 203.0;
+
+//------------------------------------------------------------------------------
+// Source access
+//------------------------------------------------------------------------------
+int chN()
+{
+    return int((P.h + 1u) / 2u);
+}
+int cwN()
+{
+    return int((P.w + 1u) / 2u);
+}
+
+uint lumaCode(int x, int y)
+{
+    float v = texelFetch(srcLuma, ivec2(x, y), 0).r;
+    return uint(v * P.texMax + 0.5) >> P.readShift;
+}
+
+uvec2 chromaCode(int x, int y)
+{
+    vec2 v = texelFetch(srcChroma, ivec2(x, y), 0).rg;
+    return uvec2(v * P.texMax + 0.5) >> P.readShift;
+}
+
+/// Vertical chroma pass of readSourceRow: column i (clamped) for luma row y
+vec2 chromaV(int i, int y)
+{
+    i = clamp(i, 0, cwN() - 1);
+    int par = y & 1;
+    int j0 = (y >> 1) + (par == 0 ? P.vBase0 : P.vBase1);
+    precise float u = 0.0, v = 0.0;
+    for (int t = 0; t < 6; t++)
+    {
+        float wt = P.vW[par * 6 + t];
+        if (wt == 0.0)
+            continue;
+        int r = clamp(j0 + t, 0, chN() - 1);
+        uvec2 c = chromaCode(i, r);
+        u += wt * float(c.x);
+        v += wt * float(c.y);
+    }
+    return vec2(u, v);
+}
+
+/// Horizontal chroma pass: luma column x from the vertical sums (cache[k - base])
+vec2 chromaH(int x, vec2 cache[12], int base)
+{
+    int par = x & 1;
+    int k = (x >> 1) + (par == 0 ? P.hBase0 : P.hBase1);
+    precise float u = 0.0, v = 0.0;
+    for (int t = 0; t < 6; t++)
+    {
+        precise float hw = P.hW[par * 6 + t] * P.cScale;
+        vec2 a = cache[k + t - base];
+        if (t == 0)
+        {
+            u = hw * a.x;
+            v = hw * a.y;
+        }
+        else
+        {
+            u = u + hw * a.x;
+            v = v + hw * a.y;
+        }
+    }
+    u = u + P.cOffset;
+    v = v + P.cOffset;
+    return vec2(u, v);
+}
+
+/// Normalized Y'CbCr -> encoded R'G'B' (sourceToRGB)
+vec3 sourceToRGB(float Y, float U, float V)
+{
+    precise float r = Y + P.crR * V;
+    precise float g = Y + P.cbG * U + P.crG * V;
+    precise float b = Y + P.cbB * U;
+    return clamp(vec3(r, g, b), 0.0, 1.0);
+}
+
+//------------------------------------------------------------------------------
+// Colour mapping of one pixel (evalPixel of ADM_toneMapper.cpp), exact transfer
+// functions instead of the CPU's tables
+//------------------------------------------------------------------------------
+const float PQ_M1 = 2610.0 / 4096.0 / 4.0, PQ_M2 = 2523.0 / 4096.0 * 128.0, PQ_C1 = 3424.0 / 4096.0,
+            PQ_C2 = 2413.0 / 4096.0 * 32.0, PQ_C3 = 2392.0 / 4096.0 * 32.0;
+// row major LMS2IPT / IPT2LMS of the C code, written column major
+const mat3 LMS2IPT = mat3(0.4, 4.455, 0.8056, 0.4, -4.851, 0.3572, 0.2, 0.396, -1.1628);
+const mat3 IPT2LMS = mat3(1.0, 1.0, 1.0, 0.097568930514613919, -0.11387648547314712, 0.032615109917066409, 0.2052264331645916, 0.13321715836999806, -0.67688718306917931);
+const uint GAMUT_I = 48u, GAMUT_C = 32u, GAMUT_H = 256u;
+
+/// PQ -> linear (10000 nits = 1)
+float pqEotfX(float x)
+{
+    x = pow(clamp(x, 0.0, 1.0), 1.0 / PQ_M2);
+    x = max(x - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * x);
+    return pow(x, 1.0 / PQ_M1);
+}
+vec3 pqEotfX(vec3 v)
+{
+    return vec3(pqEotfX(v.x), pqEotfX(v.y), pqEotfX(v.z));
+}
+
+/// linear (10000 nits = 1) -> PQ
+float pqEotfInvX(float x)
+{
+    x = pow(max(x, 0.0), PQ_M1);
+    x = (PQ_C1 + PQ_C2 * x) / (1.0 + PQ_C3 * x);
+    return pow(x, PQ_M2);
+}
+vec3 pqEotfInvX(vec3 v)
+{
+    return vec3(pqEotfInvX(v.x), pqEotfInvX(v.y), pqEotfInvX(v.z));
+}
+
+vec3 apply(float m[9], vec3 v)
+{
+    return vec3(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z,
+                m[6] * v.x + m[7] * v.y + m[8] * v.z);
+}
+
+float max3(vec3 v)
+{
+    return max(v.x, max(v.y, v.z));
+}
+
+float toneMapCurve(float x)
+{
+    if (P.toneMode == 1u)
+        return clamp(x, P.inMin, P.inMax);
+    if (P.toneMode == 2u)
+        return clamp(P.linA * x + P.linB, 0.0, 1.0) * P.linC + P.linD;
+    float t = clamp((x - P.inMin) / (P.inMax - P.inMin), 0.0, 1.0) * 255.0;
+    int i = min(int(t), 254);
+    return mix(P.toneLut[i], P.toneLut[i + 1], t - float(i));
+}
+
+/// rgb (NORM, tone mapping space) -> lms (NORM), PQ encoded lms, IPT
+vec3 rgbToIpt(vec3 rgb, out vec3 lms, out vec3 lmspq)
+{
+    lms = apply(P.rgb2lms, rgb);
+    lmspq = pqEotfInvX(lms * (SDR_WHITE / 10000.0));
+    return LMS2IPT * lmspq;
+}
+
+vec3 gamutLutSample(float idxI, float idxC, float idxH)
+{
+    float fI = clamp(idxI, 0.0, 1.0) * float(GAMUT_I - 1u);
+    float fC = clamp(idxC, 0.0, 1.0) * float(GAMUT_C - 1u);
+    float fH = clamp(idxH, 0.0, 1.0) * float(GAMUT_H - 1u);
+    uint iI = min(uint(fI), GAMUT_I - 2u), iC = min(uint(fC), GAMUT_C - 2u), iH = min(uint(fH), GAMUT_H - 2u);
+    float dI = fI - float(iI), dC = fC - float(iC), dH = fH - float(iH);
+    const uint sI = 3u, sC = GAMUT_I * 3u, sH = GAMUT_C * GAMUT_I * 3u;
+    uint b = iH * sH + iC * sC + iI * sI;
+    vec3 r;
+    for (uint k = 0u; k < 3u; k++)
+    {
+        uint q = b + k;
+        float c00 = mix(gamutLut[q], gamutLut[q + sI], dI);
+        float c01 = mix(gamutLut[q + sC], gamutLut[q + sC + sI], dI);
+        float c10 = mix(gamutLut[q + sH], gamutLut[q + sH + sI], dI);
+        float c11 = mix(gamutLut[q + sH + sC], gamutLut[q + sH + sC + sI], dI);
+        r[k] = mix(mix(c00, c01, dC), mix(c10, c11, dC), dH);
+    }
+    return r;
+}
+
+float hlgOetfInv(float x);
+
+/// Encoded source R'G'B' -> linear NORM (1.0 = 203 nits), container primaries
+vec3 linearizeSource(vec3 e)
+{
+    if ((P.flags & FLAG_PQ) != 0u)
+        return pqEotfX(e) * (10000.0 / SDR_WHITE);
+    vec3 rgb;
+    for (int k = 0; k < 3; k++)
+    {
+        float v = max(e[k], 0.0);
+        v = (1.0 - P.hlgLift) * v + P.hlgLift;
+        rgb[k] = hlgOetfInv(v) * (1.0 / 12.0);
+    }
+    float luma = P.lumaSrc0 * rgb.x + P.lumaSrc1 * rgb.y + P.lumaSrc2 * rgb.z;
+    float g = luma > 0.0 ? P.hlgMax * pow(luma, P.hlgGamma - 1.0) : 0.0;
+    return rgb * g;
+}
+
+/// Encoded source R'G'B' ([0,1]) -> clamped BT.709 Y'CbCr of the target (Y' [0,1], C [-0.5,0.5])
+vec3 mapPixel(vec3 e)
+{
+    vec3 rgb = linearizeSource(e);
+    bool tone = (P.flags & FLAG_TONE) != 0u, gamut = (P.flags & FLAG_GAMUT) != 0u;
+    if (!tone && !gamut)
+    {
+        rgb = apply(P.fastMat, rgb);
+    }
+    else
+    {
+        if ((P.flags & FLAG_MAST) != 0u)
+            rgb = apply(P.spaceMat, rgb);
+        if (P.mclip > 1e-3)
+        {
+            const float knee = 0.95;
+            vec3 mcn = rgb * (1.0 / P.mNorm);
+            vec3 mct = max(mcn - knee, 0.0) * (1.0 / (1.0 - knee));
+            mcn = min(mcn, knee) + (1.0 - knee) * mct / (1.0 + mct);
+            rgb = mix(rgb, P.mNorm * mcn, P.mclip);
+        }
+        vec3 lms, lmspq;
+        vec3 ipt = rgbToIpt(rgb, lms, lmspq);
+        if (tone)
+        {
+            vec3 o = pqEotfX(vec3(toneMapCurve(lmspq.x), toneMapCurve(lmspq.y), toneMapCurve(lmspq.z)));
+            float lx = clamp(SDR_WHITE / 10000.0 * max3(rgb), 0.0, 1.0);
+            float ox = pqEotfX(toneMapCurve(pqEotfInvX(lx)));
+            float fl = P.flare;
+            float ga = max(ox - fl, 0.0) / max(lx, 1e-9);
+            float u = lx > P.kneeIn ? clamp(1.0 - ga * P.invKneeGain, 0.0, 1.0) : 0.0;
+            u *= u;
+            float lmax = 1.0 / max(max3(lms), 1e-9);
+            vec3 s = clamp(lms * lmax, 0.0, 1.0);
+            vec3 w = P.film * mix(s, vec3(1.0), u);
+            vec3 r = fl + mix(lms * (ga * SDR_WHITE / 10000.0), o - fl, w);
+            rgb = apply(P.lms2rgbSrc, r) * P.exposure;
+            ipt = rgbToIpt(rgb, lms, lmspq);
+        }
+        if (gamut)
+        {
+            float idxI = (ipt.x - P.gMinLuma) / (P.gMaxLuma - P.gMinLuma);
+            float idxC = 2.0 * sqrt(ipt.y * ipt.y + ipt.z * ipt.z);
+            float idxH = (0.5 / 3.14159265358979) * atan(ipt.z, ipt.y) + 0.5;
+            ipt = gamutLutSample(idxI, idxC, idxH);
+        }
+        lms = pqEotfX(IPT2LMS * ipt) * (10000.0 / SDR_WHITE);
+        rgb = apply(P.lms2rgbOut, lms);
+    }
+    // BT.1886, then clamp and BT.709 Y'CbCr (encodedToYCbCr)
+    vec3 a = P.dstAInv * rgb;
+    vec3 v = sign(a) * pow(abs(a), vec3(1.0 / 2.4)) - P.dstB;
+    v = clamp(v, 0.0, 1.0);
+    float Y = 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z;
+    return vec3(Y, (v.z - Y) * (1.0 / 1.8556), (v.x - Y) * (1.0 / 1.5748));
+}
+
+//------------------------------------------------------------------------------
+// Quantization with blue noise (quantizeRow)
+//------------------------------------------------------------------------------
+uint quantize(float v, float scale, float offset, uint noiseRow, uint noiseCol, int maxCode)
+{
+    precise float f = scale * v + offset + T.bn[(noiseRow & 63u) * 64u + (noiseCol & 63u)];
+    int i = int(f);
+    return uint(clamp(i, 16, maxCode));
+}
+
+uint swsDither(uint code, uint row, uint col, bool shiftOnly)
+{
+    uint shift = P.ditherShift;
+    uint d = T.dith[(shift == 2u ? 0u : 64u) + (row & 7u) * 8u + (col & 7u)];
+    uint tmp;
+    if (shiftOnly)
+    {
+        tmp = (code + d) >> shift;
+        return tmp - (tmp >> 8u);
+    }
+    tmp = code;
+    return (tmp - (tmp >> 8u) + d) >> shift;
+}
+
+//------------------------------------------------------------------------------
+// Peak measurement helpers (pl_shader_detect_peak port of the CPU tone mapper)
+//------------------------------------------------------------------------------
+float fastPqEotf(float x)
+{
+    precise float t = clamp(x, 0.0, 1.0) * 4096.0;
+    int i = int(t);
+    precise float r = T.pqEotf[i] + (T.pqEotf[i + 1] - T.pqEotf[i]) * (t - float(i));
+    return r;
+}
+
+float fastPqInvLog(float x)
+{
+    const float lowest = 1.0 / 4294967296.0;
+    if (!(x > lowest))
+        return x > 0.0 ? T.pqInvLog[0] : T.pqInvZero;
+    if (x >= 1.0)
+        return T.pqInvLog[8192];
+    uint u = floatBitsToUint(x);
+    uint idx = (u >> 15u) - (uint(127 - 32) << 8u);
+    precise float frac = float(u & 0x7FFFu) * (1.0 / 32768.0);
+    precise float r = T.pqInvLog[idx] + (T.pqInvLog[idx + 1u] - T.pqInvLog[idx]) * frac;
+    return r;
+}
+
+float smoothstepf(float e0, float e1, float x)
+{
+    precise float t = (x - e0) / (e1 - e0);
+    t = clamp(t, 0.0, 1.0);
+    precise float r = t * t * (3.0 - 2.0 * t);
+    return r;
+}
+
+float hlgOetfInv(float x)
+{
+    const float A = 0.17883277, B = 0.28466892, C = 0.55991073;
+    precise float r = (0.5 < x) ? exp((x - C) * (1.0 / A)) + B : 4.0 * x * x;
+    return r;
+}
+
+shared uint sSum, sLin, sMax, sRgb, sBlack, sCount;
+shared uint sHist[64];
+
+void peakPass()
+{
+    uint lid = gl_LocalInvocationIndex;
+    if (lid == 0u)
+    {
+        sSum = 0u;
+        sLin = 0u;
+        sMax = 0u;
+        sRgb = 0u;
+        sBlack = 0u;
+        sCount = 0u;
+    }
+    if (lid < 64u)
+        sHist[lid] = 0u;
+    memoryBarrierShared();
+    barrier();
+
+    uint mx = gl_GlobalInvocationID.x, my = gl_GlobalInvocationID.y;
+    bool hist = (P.flags & FLAG_HIST) != 0u;
+    if (mx < P.mw && my < P.mh)
+    {
+        int sx = int(mx * P.dec), sy = int(my * P.dec);
+        uint y_pq, m_lin;
+        int bin = 0;
+        {
+            precise float Y = float(lumaCode(sx, sy)) * P.yScale + P.yOffset;
+            vec2 cache[12];
+            int k = (sx >> 1) + ((sx & 1) == 0 ? P.hBase0 : P.hBase1);
+            for (int t = 0; t < 6; t++)
+                cache[t] = chromaV(k + t, sy);
+            vec2 uv = chromaH(sx, cache, k);
+            vec3 e = sourceToRGB(Y, uv.x, uv.y);
+            precise vec3 lin;
+            float mpqDirect = -1.0;
+            bool mast = (P.flags & FLAG_MAST) != 0u;
+            if ((P.flags & FLAG_PQ) != 0u)
+            {
+                lin = vec3(fastPqEotf(e.x), fastPqEotf(e.y), fastPqEotf(e.z));
+                if (!mast)
+                    mpqDirect = max(e.x, max(e.y, e.z));
+            }
+            else
+            {
+                // linearizeSource (HLG), then NORM -> 10000 nits = 1
+                precise vec3 rgb;
+                for (int c = 0; c < 3; c++)
+                {
+                    precise float v = max(e[c], 0.0);
+                    v = (1.0 - P.hlgLift) * v + P.hlgLift;
+                    rgb[c] = hlgOetfInv(v) * (1.0 / 12.0);
+                }
+                precise float luma = P.lumaSrc0 * rgb.x + P.lumaSrc1 * rgb.y + P.lumaSrc2 * rgb.z;
+                precise float g = luma > 0.0 ? P.hlgMax * pow(luma, P.hlgGamma - 1.0) : 0.0;
+                rgb = rgb * g;
+                lin = rgb * (SDR_WHITE / 10000.0);
+            }
+            if (mast)
+            {
+                precise vec3 o;
+                o.x = P.spaceMat[0] * lin.x + P.spaceMat[1] * lin.y + P.spaceMat[2] * lin.z;
+                o.y = P.spaceMat[3] * lin.x + P.spaceMat[4] * lin.y + P.spaceMat[5] * lin.z;
+                o.z = P.spaceMat[6] * lin.x + P.spaceMat[7] * lin.y + P.spaceMat[8] * lin.z;
+                lin = o;
+            }
+            precise float luma = P.lumaSpace0 * lin.x + P.lumaSpace1 * lin.y + P.lumaSpace2 * lin.z;
+            float mrgb = clamp(max(lin.x, max(lin.y, lin.z)), 0.0, 1.0);
+            luma = fastPqInvLog(clamp(luma, 0.0, 1.0));
+            // peakQuantize
+            const float cutoff = 1.0 * 1e-2;
+            precise float ml = 65535.0 * mrgb;
+            m_lin = uint(ml);
+            if (luma < cutoff)
+                luma = luma * smoothstepf(0.0, cutoff, luma);
+            precise float yl = 16383.0 * luma;
+            y_pq = uint(yl);
+            if (hist)
+            {
+                float mpq = mpqDirect >= 0.0 ? mpqDirect : fastPqInvLog(mrgb);
+                precise float mq = 16383.0 * mpq;
+                bin = (int(mq) >> 7) - 64;
+                bin = clamp(bin, 0, 63);
+                if (y_pq == 0u)
+                    bin = 0;
+            }
+        }
+        atomicAdd(sSum, y_pq);
+        atomicAdd(sLin, m_lin);
+        atomicMax(sMax, y_pq);
+        atomicMax(sRgb, m_lin);
+        if (y_pq == 0u)
+            atomicAdd(sBlack, 1u);
+        atomicAdd(sCount, 1u);
+        if (hist)
+            atomicAdd(sHist[bin], 1u);
+    }
+    memoryBarrierShared();
+    barrier();
+    uint wg = gl_WorkGroupID.y * P.blocksX + gl_WorkGroupID.x;
+    if (lid == 0u)
+    {
+        K.rec[wg * 6u + 0u] = sSum;
+        K.rec[wg * 6u + 1u] = sLin;
+        K.rec[wg * 6u + 2u] = sMax;
+        K.rec[wg * 6u + 3u] = sRgb;
+        K.rec[wg * 6u + 4u] = sBlack;
+        K.rec[wg * 6u + 5u] = sCount;
+    }
+    if (hist && lid < 64u && sHist[lid] != 0u)
+        atomicAdd(K.hist[lid], sHist[lid]);
+}
+
+//------------------------------------------------------------------------------
+// Conversion: one invocation = 8x2 luma pixels, 4 chroma samples
+//------------------------------------------------------------------------------
+void storeLuma(uint y, uint x0, uint v[8])
+{
+    uint base = y * P.pitchY + (x0 >> 2u);
+    outData[base] = v[0] | (v[1] << 8u) | (v[2] << 16u) | (v[3] << 24u);
+    outData[base + 1u] = v[4] | (v[5] << 8u) | (v[6] << 16u) | (v[7] << 24u);
+}
+
+void storeChroma(uint cy, uint cx0, uint u[4], uint v[4])
+{
+    uint base = cy * P.pitchC + (cx0 >> 2u);
+    outData[P.offU + base] = u[0] | (u[1] << 8u) | (u[2] << 16u) | (u[3] << 24u);
+    outData[P.offV + base] = v[0] | (v[1] << 8u) | (v[2] << 16u) | (v[3] << 24u);
+}
+
+void convertPass()
+{
+    uint bx = gl_GlobalInvocationID.x, by = gl_GlobalInvocationID.y;
+    uint x0 = bx * 8u, cx0 = bx * 4u, cy = by, y0 = by * 2u;
+    if (x0 >= P.w || y0 >= P.h)
+        return;
+    uint mode = P.mode;
+    uint ly[8], lu[4], lv[4];
+    uint rows = (y0 + 1u < P.h) ? 2u : 1u;
+
+    if (mode == MODE_COPY8 || mode == MODE_DITHER)
+    {
+        bool fullLuma = (P.flags & FLAG_FULLRANGE) != 0u;
+        for (uint r = 0u; r < rows; r++)
+        {
+            uint y = y0 + r;
+            for (uint i = 0u; i < 8u; i++)
+            {
+                uint x = min(x0 + i, P.w - 1u);
+                uint c = lumaCode(int(x), int(y));
+                ly[i] = mode == MODE_COPY8 ? c : swsDither(c, y, x0 + i, !fullLuma);
+            }
+            storeLuma(y, x0, ly);
+        }
+        for (uint i = 0u; i < 4u; i++)
+        {
+            uint cx = min(cx0 + i, P.cw - 1u);
+            uvec2 c = chromaCode(int(cx), int(cy));
+            lu[i] = mode == MODE_COPY8 ? c.x : swsDither(c.x, cy, cx0 + i, true);
+            lv[i] = mode == MODE_COPY8 ? c.y : swsDither(c.y, cy, cx0 + i, true);
+        }
+        storeChroma(cy, cx0, lu, lv);
+        return;
+    }
+
+    // Tone mapping: per pixel Y'CbCr -> R'G'B' -> mapPixel -> Y'CbCr
+    int xs = x0 > 0u ? int(x0) - 1 : int(x0); // one pixel to the left for the [1 2 1] filter
+    float cbRow[2][9], crRow[2][9]; // index x - (x0 - 1)
+    for (uint r = 0u; r < 2u; r++)
+    {
+        uint y = y0 + min(r, rows - 1u);
+        // vertical chroma sums of the columns the 9 pixels need
+        int base = int(cx0) - 4;
+        vec2 cache[12];
+        for (int t = 0; t < 12; t++)
+            cache[t] = chromaV(base + t, int(y));
+        for (int x = xs; x < int(x0) + 8; x++)
+        {
+            int xc = min(x, int(P.w) - 1);
+            precise float Y = float(lumaCode(xc, int(y))) * P.yScale + P.yOffset;
+            vec2 uv = chromaH(xc, cache, base);
+            vec3 o = mapPixel(sourceToRGB(Y, uv.x, uv.y));
+            int ix = x - (int(x0) - 1);
+            cbRow[r][ix] = o.y;
+            crRow[r][ix] = o.z;
+            if (ix >= 1 && r < rows)
+                ly[ix - 1] = quantize(o.x, 219.0, 16.0, y, uint(x), 235);
+        }
+        if (r < rows)
+            storeLuma(y, x0, ly);
+    }
+    for (uint i = 0u; i < 4u; i++)
+    {
+        uint cx = cx0 + i;
+        int ix = 1 + 2 * int(i); // pixel x = 2 cx
+        uint x = 2u * cx;
+        int il = (x == 0u) ? ix : ix - 1;
+        int ir = (x + 1u < P.w) ? ix + 1 : ix;
+        float u = 0.125 * (cbRow[0][il] + 2.0 * cbRow[0][ix] + cbRow[0][ir] + cbRow[1][il] + 2.0 * cbRow[1][ix] +
+                           cbRow[1][ir]);
+        float v = 0.125 * (crRow[0][il] + 2.0 * crRow[0][ix] + crRow[0][ir] + crRow[1][il] + 2.0 * crRow[1][ix] +
+                           crRow[1][ir]);
+        lu[i] = quantize(u, 224.0, 128.0, cy + 32u, cx + 16u, 240);
+        lv[i] = quantize(v, 224.0, 128.0, cy + 17u, cx + 48u, 240);
+    }
+    storeChroma(cy, cx0, lu, lv);
+}
+
+void main()
+{
+    if (PASS == 1u)
+        peakPass();
+    else
+        convertPass();
+}

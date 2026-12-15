@@ -40,6 +40,7 @@ mesa-libGL-devel \
 mesa-libGLU-devel \
 libvdpau-devel \
 libva-devel \
+glslang \
 libXv-devel \
 libvorbis-devel \
 libogg-devel \

@@ -23,6 +23,8 @@ struct  {
 	bool xvba;
 	bool libva;
 	bool nvdec;
+	bool vulkan;
+	std::string vulkan_device;
 	bool videotoolbox;
 	bool enable_opengl;
 	bool filter_preview_canvas_opengl;

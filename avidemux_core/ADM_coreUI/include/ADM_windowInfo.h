@@ -24,5 +24,6 @@ typedef struct
     int width;
     int height;
     double scalingFactor; // logical px --> display px
+    unsigned long long systemWindowId64; // full native window id (X11 Window / HWND as integer), 0 if unknown
 } GUI_WindowInfo;
 #endif
