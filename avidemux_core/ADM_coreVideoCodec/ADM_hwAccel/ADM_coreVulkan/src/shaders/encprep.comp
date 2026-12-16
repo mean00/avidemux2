@@ -1,0 +1,121 @@
+#version 450
+// Encoder input preparation (ADM_coreVulkanEncPrep.cpp), two passes over a YUV420P picture:
+//   pass 0: NV12 into a storage buffer, later copied into the encoder's frame.
+//           One invocation per 4x2 luma block and the 2 chroma pairs below it:
+//           two 32 bit words of luma, one of interleaved UVUV.
+//   pass 1: scene-cut statistics. One invocation per thumbnail cell: mean luma
+//           of the cell (1/16 units, every 2nd pixel of every 2nd row from the
+//           cell origin) and a 32 bin histogram of the same samples (luma >> 3),
+//           one histogram per work group. Must match the CPU builder of the
+//           Vulkan encoder plugin (ADM_vkEncSceneCut.cpp).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D inY;
+layout(set = 0, binding = 1) uniform sampler2D inU;
+layout(set = 0, binding = 2) uniform sampler2D inV;
+layout(set = 0, binding = 3, std430) writeonly buffer Nv12Buf
+{
+    uint nv12[];
+};
+layout(set = 0, binding = 4, std430) writeonly buffer StatBuf
+{
+    uint stats[];
+};
+
+layout(push_constant, std430) uniform Push
+{
+    int pass;
+    int w, h;       // luma size, even
+    int pitch4;     // row pitch of both NV12 planes, in 32 bit words
+    int offC4;      // start of the chroma plane, in 32 bit words
+    int tw, th;     // thumbnail grid
+    int histOff;    // start of the per work group histograms in stats[]
+}
+pc;
+
+shared uint hist[32];
+
+uint lumaAt(int x, int y)
+{
+    x = min(x, pc.w - 1);
+    y = min(y, pc.h - 1);
+    return uint(texelFetch(inY, ivec2(x, y), 0).r * 255.0 + 0.5);
+}
+
+uint pack4(uint a, uint b, uint c, uint d)
+{
+    return a | (b << 8) | (c << 16) | (d << 24);
+}
+
+void convertPass()
+{
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    int lx = g.x * 4;
+    int ly = g.y * 2;
+    if (lx >= pc.w || ly >= pc.h)
+        return;
+    for (int r = 0; r < 2; r++)
+    {
+        int y = ly + r;
+        if (y >= pc.h)
+            break;
+        nv12[y * pc.pitch4 + g.x] = pack4(lumaAt(lx, y), lumaAt(lx + 1, y), lumaAt(lx + 2, y), lumaAt(lx + 3, y));
+    }
+    int cw = pc.w / 2;
+    int ch = pc.h / 2;
+    int cx = g.x * 2;
+    int cy = min(g.y, ch - 1);
+    ivec2 p0 = ivec2(min(cx, cw - 1), cy);
+    ivec2 p1 = ivec2(min(cx + 1, cw - 1), cy);
+    uint u0 = uint(texelFetch(inU, p0, 0).r * 255.0 + 0.5);
+    uint v0 = uint(texelFetch(inV, p0, 0).r * 255.0 + 0.5);
+    uint u1 = uint(texelFetch(inU, p1, 0).r * 255.0 + 0.5);
+    uint v1 = uint(texelFetch(inV, p1, 0).r * 255.0 + 0.5);
+    nv12[pc.offC4 + g.y * pc.pitch4 + g.x] = pack4(u0, v0, u1, v1);
+}
+
+void statsPass()
+{
+    uint li = gl_LocalInvocationIndex;
+    if (li < 32)
+        hist[li] = 0;
+    barrier();
+
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    if (c.x < pc.tw && c.y < pc.th)
+    {
+        int x0 = c.x * pc.w / pc.tw, x1 = (c.x + 1) * pc.w / pc.tw;
+        int y0 = c.y * pc.h / pc.th, y1 = (c.y + 1) * pc.h / pc.th;
+        uint local[32];
+        for (int i = 0; i < 32; i++)
+            local[i] = 0;
+        uint sum = 0, cnt = 0;
+        for (int y = y0; y < y1; y += 2)
+            for (int x = x0; x < x1; x += 2)
+            {
+                uint v = uint(texelFetch(inY, ivec2(x, y), 0).r * 255.0 + 0.5);
+                sum += v;
+                cnt++;
+                local[v >> 3]++;
+            }
+        stats[c.y * pc.tw + c.x] = cnt != 0 ? (sum * 16 + cnt / 2) / cnt : 0;
+        for (int i = 0; i < 32; i++)
+            if (local[i] != 0)
+                atomicAdd(hist[i], local[i]);
+    }
+    barrier();
+    if (li < 32)
+    {
+        uint wg = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+        stats[pc.histOff + wg * 32 + li] = hist[li];
+    }
+}
+
+void main()
+{
+    if (pc.pass == 0)
+        convertPass();
+    else
+        statsPass();
+}

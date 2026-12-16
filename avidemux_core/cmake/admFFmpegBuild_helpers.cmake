@@ -61,6 +61,22 @@ MACRO(ADM_FF_SET_DEFAULT)
 
   xadd("--disable-libx265")
   xadd("--disable-libx264")
+
+  # Vulkan: decode hwaccels (h264/hevc/av1/vp9) come with --enable-hwaccels,
+  # encoders are listed explicitly. Headers are the bundled Khronos ones,
+  # libvulkan is dlopen'ed at runtime (no --enable-vulkan-static).
+  # Note: FFmpeg probes glslc/glslang on the host for its own Vulkan shaders
+  # (ffv1/prores/dpx hwaccels). That is a build-time tool only, it adds no
+  # runtime dependency.
+  IF(USE_VULKAN)
+    xadd(--enable-vulkan)
+    # CMake paths are C:/... style on Windows, which both MinGW gcc and MSVC cl
+    # accept (an MSYS /c/... path would not work with cl).
+    xadd(--extra-cflags "-I${VULKAN_INCLUDE_DIR}")
+    LIST(APPEND FFMPEG_ENCODERS h264_vulkan hevc_vulkan av1_vulkan)
+  ELSE()
+    xadd(--disable-vulkan)
+  ENDIF()
   xadd(--prefix ${CMAKE_INSTALL_PREFIX})
 
   # Clean FFmpeg
@@ -237,6 +253,7 @@ MACRO(ADM_FF_INSTALL_LIBS_AND_HEADERS)
             "${FFMPEG_SOURCE_DIR}/libavutil/hwcontext_vaapi.h"
             "${FFMPEG_SOURCE_DIR}/libavutil/hwcontext_vdpau.h"
             "${FFMPEG_SOURCE_DIR}/libavutil/hwcontext_dxva2.h"
+            "${FFMPEG_SOURCE_DIR}/libavutil/hwcontext_vulkan.h"
             "${FFMPEG_SOURCE_DIR}/libavutil/mastering_display_metadata.h"
             "${FFMPEG_SOURCE_DIR}/libavutil/hdr_dynamic_metadata.h"
             "${FFMPEG_SOURCE_DIR}/libavutil/rational.h"

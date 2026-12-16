@@ -150,6 +150,7 @@ usage() {
   echo "  --enable-qt5          : Try to use Qt5 instead of Qt6"
   echo "  --enable-asan         : Enable Clang/llvm address sanitizer"
   echo "  --with-clang          : Use clang/clang++ as compiler"
+  echo "  --without-vulkan      : Disable Vulkan decoding, display and encoding"
   echo "  --with-system-liba52  : Use system liba52 (a52dec) instead of the bundled one"
   echo "  --with-system-libmad  : Use system libmad instead of the bundled one"
   echo "  --with-system-libmp4v2: Use system libmp4v2 instead of the bundled one"
@@ -243,6 +244,9 @@ while [ $# != 0 ]; do
   --without-core)
     do_core=0
     ;;
+  --without-vulkan)
+    CORE_CMAKE_DEFS="-DVULKAN=OFF $CORE_CMAKE_DEFS"
+    ;;
   --enable-qt4)
     QT_FLAVOR="-DENABLE_QT4=True"
     export QT_SELECT=4
@@ -322,7 +326,7 @@ fi
 
 if [ "x$do_core" = "x1" ]; then
   echo "** CORE **"
-  Process buildCore "${SRCTOP}/avidemux_core"
+  Process buildCore "${SRCTOP}/avidemux_core" "$CORE_CMAKE_DEFS"
 fi
 if [ "x$do_qt" = "x1" ]; then
   echo "** $qt_ext **"

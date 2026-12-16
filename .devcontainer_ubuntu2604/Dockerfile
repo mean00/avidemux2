@@ -46,7 +46,7 @@ RUN apt-get install -y \
     zip \
     build-essential cmake pkg-config yasm \
     libsqlite3-dev \
-    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev \
+    libxv-dev libvdpau-dev libva-dev libglu1-mesa-dev glslang-tools \
     libasound2-dev libpulse-dev \
     qt6-base-dev qt6-l10n-tools \
     libx264-dev libxvidcore-dev \
