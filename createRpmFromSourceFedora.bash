@@ -6,7 +6,7 @@ sucommand=""
 missing_pkgs=()
 dont_install_deps=0
 #
-echo "Automatic RPM generator for Avidemux, Fedora 40 version"
+echo "Automatic RPM generator for Avidemux, Fedora (Qt6) version"
 #
 # build dependencies
 RELEASEVER=$(cat /etc/fedora-release | cut -d \  -f 3)
@@ -33,8 +33,9 @@ ${ZLIBNAME}-devel \
 patch \
 rpm-build \
 sqlite-devel \
-qt5-qtbase-devel \
-qt5-linguist \
+qt6-qtbase-devel \
+qt6-qtbase-private-devel \
+qt6-linguist \
 libxslt \
 mesa-libGL-devel \
 mesa-libGLU-devel \
