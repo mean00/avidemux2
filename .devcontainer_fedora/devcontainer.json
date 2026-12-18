@@ -1,6 +1,6 @@
 {
   /* A name for the dev container displayed in the UI */
-  "name": "Avidemux",
+  "name": "Avidemux_fedora43",
   /* container name when creating container */
   "image": "avidemux/avidemux_fedora43:latest",
   /* mount the local folder to /workspaces folder of Docker image */

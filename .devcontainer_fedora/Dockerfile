@@ -25,6 +25,7 @@ RUN dnf -y  install   --skip-unavailable gcc \
   mesa-libGLU-devel \
   libvdpau-devel \
   libva-devel \
+  glslang \
   libXv-devel \
   libvorbis-devel \
   libogg-devel \
