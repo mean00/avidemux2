@@ -16,6 +16,7 @@
 #cmakedefine ADM_CPU_X86_32
 #cmakedefine ADM_CPU_X86_64
 #cmakedefine ADM_CPU_LOONGARCH64
+#cmakedefine ADM_CPU_PPC64
 
 // GCC - Operating System
 #cmakedefine ADM_BSD_FAMILY
