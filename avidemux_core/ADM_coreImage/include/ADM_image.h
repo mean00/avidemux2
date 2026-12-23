@@ -67,6 +67,7 @@ typedef enum
         ADM_HW_LIBVA,
         ADM_HW_DXVA,
         ADM_HW_NVDEC,
+        ADM_HW_VULKAN,
         ADM_HW_ANY=0xff
 }ADM_HW_IMAGE;
 
@@ -166,6 +167,8 @@ public:
         ADM_colorPrimaries _colorPrim;
         ADM_colorTrC    _colorTrc;
         ADM_colorSpace  _colorSpace;
+        ADM_pixelFormat _srcPixfrmt;    /// Pixel format as decoded, if the decoder converted the image (else INVALID)
+        ADM_colorSpace  _srcColorSpace; /// Colour space as decoded, valid if _srcPixfrmt is set
         ADM_chromaLocation _chromaLoc;
         ADM_HDR_Info    _hdrInfo;
         uint8_t         _noPicture;     /// No picture to display

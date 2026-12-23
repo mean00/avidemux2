@@ -2015,6 +2015,9 @@ ADM_RENDER_TYPE UI_getPreferredRender(void)
     displ = getenv("DISPLAY");
     if (!displ)
     {
+        // No X11 (e.g. pure Wayland session): only renderers with a native Wayland path
+        if (prefs->get(VIDEODEVICE, &renderI) == RC_OK && (renderI == RENDER_VULKAN || renderI == RENDER_SDL3))
+            return (ADM_RENDER_TYPE)renderI;
         return RENDER_GTK;
     }
 #if 0

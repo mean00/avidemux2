@@ -385,6 +385,7 @@ static void systemWindowInfo(GUI_WindowInfo *xinfo)
     if (window)
         xinfo->scalingFactor = (double)window->devicePixelRatio();
     xinfo->systemWindowId = mySystemWindowId;
+    xinfo->systemWindowId64 = mySystemWindowId;
     xinfo->display = myDisplay;
     xinfo->windowOpaquePointer = myWindowOpaque;
 }
@@ -398,6 +399,7 @@ void UI_getWindowInfo(void *draw, GUI_WindowInfo *xinfo)
     xinfo->widget = videoWindow;
     xinfo->windowOpaquePointer = myWindowOpaque;
     xinfo->systemWindowId = 0;
+    xinfo->systemWindowId64 = 0;
     xinfo->scalingFactor = 1.;
     QPoint localPoint(0, 0);
     QPoint windowPoint;
