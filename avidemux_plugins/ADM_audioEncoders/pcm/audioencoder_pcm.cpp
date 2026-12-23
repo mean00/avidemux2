@@ -164,7 +164,11 @@ bool         AUDMEncoder_PCM::encode(uint8_t *dest, uint32_t *len, uint32_t *sam
 
   // Do in place replace
   dither16(_ordered,_chunk,channels);
+#ifdef ADM_BIG_ENDIAN
+  if(wavheader.encoding != WAV_PCM)
+#else
   if(wavheader.encoding == WAV_PCM)
+#endif
     memcpy(dest,_ordered,_chunk*2);
   else
   {
