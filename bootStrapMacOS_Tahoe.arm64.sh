@@ -116,6 +116,9 @@ usage()
         echo "  --output=NAME           : Specify a custom basename for dmg"
         echo "  --version=STRING        : Specify a custom Avidemux version string"
         echo "  --local-deps=PATH       : Use local Homebrew prefix instead of system one (see setupLocalDeps.sh)"
+        echo "  --case-sensitive-image  : If the build directory is not on a case-sensitive file system, build inside"
+        echo "                            a temporary case-sensitive disk image, copy the resulting DMG to the"
+        echo "                            'installer' subdirectory of the build directory and delete the image"
         echo "  --with-core             : Build core (default)"
         echo "  --without-core          : Don't build core"
         echo "  --with-cli              : Build cli (default)"
@@ -150,6 +153,60 @@ validate()
             >&2 echo $msg
             exit 1
         fi
+}
+# Detach and delete the temporary disk image. Runs on exit, whether the build succeeded or not.
+cleanupCaseImage()
+{
+    cd "$HOST_BUILDTOP"
+    if [ -d "$case_image_mount" ] ; then
+        echo "** Removing temporary disk image **"
+        if ! hdiutil detach "$case_image_mount" -quiet ; then
+            sleep 5
+            if ! hdiutil detach "$case_image_mount" -force ; then
+                >&2 echo "Warning: could not detach \"$case_image_mount\"."
+                >&2 echo "Please detach it manually, then delete \"$case_image_dir\"."
+                return
+            fi
+        fi
+    fi
+    rm -f "${case_image_dir}/build.sparseimage"
+    # The mount point is normally removed by hdiutil. Never delete recursively here.
+    [ ! -d "$case_image_mount" ] || rmdir "$case_image_mount"
+    rmdir "$case_image_dir"
+}
+# Create and mount a temporary case-sensitive disk image and make it the build directory.
+setupCaseImage()
+{
+    HOST_BUILDTOP="$BUILDTOP"
+    case_image_dir=$(mktemp -d "${HOST_BUILDTOP}/build-case-image.XXXXXX") || fail "creating disk image directory"
+    case_image_mount="${case_image_dir}/mnt"
+    trap cleanupCaseImage EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    echo "** Creating temporary case-sensitive disk image in \"${case_image_dir}\" **"
+    # The size is an upper limit, a sparse image occupies only the space actually used.
+    hdiutil create -quiet -size 50g -type SPARSE -fs "Case-sensitive APFS" \
+        -volname avidemux-build "${case_image_dir}/build" || fail "creating disk image"
+    hdiutil attach -quiet -nobrowse -mountpoint "$case_image_mount" \
+        "${case_image_dir}/build.sparseimage" || fail "mounting disk image"
+    cd "$case_image_mount" || fail "entering disk image"
+    isCaseSensitive || fail "verifying case-sensitivity of disk image"
+    BUILDTOP="$case_image_mount"
+    echo "Top build dir is now : \"${BUILDTOP}\""
+}
+# Copy the DMG out of the temporary disk image.
+exportFromCaseImage()
+{
+    local dmg
+    local found=0
+    mkdir -p "${HOST_BUILDTOP}/installer" || fail "creating installer directory"
+    for dmg in "${BUILDTOP}"/installer/*.dmg ; do
+        [ -f "$dmg" ] || continue
+        cp "$dmg" "${HOST_BUILDTOP}/installer/" || fail "copying DMG out of the disk image"
+        echo "DMG copied to \"${HOST_BUILDTOP}/installer/$(basename "$dmg")\""
+        found=1
+    done
+    [ "$found" -eq 1 ] || fail "packaging, no DMG was created"
 }
 
 echo "** BootStrapping avidemux **"
@@ -194,6 +251,8 @@ external_liba52=1
 external_libmad=0
 external_libmp4v2=1
 local_deps_path=""
+use_case_image=0
+HOST_BUILDTOP=""
 
 export SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
 export MACOSX_DEPLOYMENT_TARGET=$(xcrun --sdk macosx --show-sdk-version)
@@ -228,6 +287,9 @@ while [ $# != 0 ] ;do
             ;;
         --local-deps=*)
             local_deps_path=$(option_value "$config_option")
+            ;;
+        --case-sensitive-image)
+            use_case_image=1
             ;;
         --without-qt)
             do_qt4=0
@@ -271,21 +333,43 @@ while [ $# != 0 ] ;do
 shift
 done
 
-# Probe case-sensitivity of the file system where the build directory is located.
-. "${SRCTOP}/checkCaseSensitivity.sh"
-isCaseSensitive || { echo "Error: build directory file system is not case-sensitive." && exit 1; }
-
 validate adm_version "$adm_version" || exit 1
 validate output "$dmg_base" || exit 1
-config
 
-# Wire up local deps prefix when --local-deps is given.
 if [ -n "$local_deps_path" ] ; then
     if [ ! -d "$local_deps_path" ] ; then
         echo "Error: local deps path \"$local_deps_path\" does not exist."
         echo "Run setupLocalDeps.sh first."
         exit 1
     fi
+    # The build changes directories, a relative path would not resolve.
+    local_deps_path=$(cd "$local_deps_path" && pwd)
+fi
+
+# Probe case-sensitivity of the file system where the build directory is located.
+. "${SRCTOP}/checkCaseSensitivity.sh"
+if ! isCaseSensitive ; then
+    if [ "x$use_case_image" != "x1" ] ; then
+        echo "Error: build directory file system is not case-sensitive."
+        echo "Info: rerun with --case-sensitive-image to build inside a temporary case-sensitive"
+        echo "      disk image. The DMG is copied to \"${BUILDTOP}/installer\""
+        echo "      and the image is deleted afterwards."
+        exit 1
+    fi
+    # Anything but the DMG refers to the build directory by absolute path and can't be moved out of the image.
+    if [ "x$create_app_bundle" != "x1" -o "x$create_dmg" != "x1" -o "x$do_rebuild" = "x1" ] ; then
+        echo "Error: --case-sensitive-image can't be combined with --no-bundle, --nopkg or --rebuild."
+        exit 1
+    fi
+    setupCaseImage
+elif [ "x$use_case_image" = "x1" ] ; then
+    echo "Build directory file system is case-sensitive already, no disk image needed."
+fi
+
+config
+
+# Wire up local deps prefix when --local-deps is given.
+if [ -n "$local_deps_path" ] ; then
     echo "Using local deps at: $local_deps_path"
     export PATH="${local_deps_path}/bin:$PATH"
     export MYQT="${local_deps_path}/opt/qt@6"
@@ -433,5 +517,8 @@ if [ "x$create_app_bundle" = "x1" ] ; then
         echo "** Preparing packaging **"
         make package
     fi
+fi
+if [ -n "$HOST_BUILDTOP" ] ; then
+    exportFromCaseImage
 fi
 echo "** ALL DONE **"

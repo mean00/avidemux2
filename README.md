@@ -70,6 +70,14 @@ It may be necessary to install Xcode, not just Command Line Tools, else creation
 bash bootStrapMacOS_Tahoe.arm64.sh
 ```
 
+The default macOS file system is not case-sensitive. If the script stops because
+of that, let it build inside a temporary case-sensitive disk image. The resulting
+DMG is copied to the `installer` subdirectory of the current directory and the
+image is deleted, also when the build fails:
+```
+bash bootStrapMacOS_Tahoe.arm64.sh --case-sensitive-image
+```
+
 Build Avidemux (Apple Silicon, macOS Monterey–Sequoia):
 ```
 bash bootStrapMacOS_Monterey.arm64.sh
