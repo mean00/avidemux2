@@ -38,8 +38,21 @@ MACRO(checkQt6)
       MESSAGE(STATUS "Checking for Qt6Network")
       FIND_PACKAGE(Qt6 COMPONENTS Network)
 
-      MESSAGE(STATUS "Checking for GuiPrivate") # This is needed to get the wayland window id
-      FIND_PACKAGE(Qt6 COMPONENTS GuiPrivate)
+      # Private API is needed on Linux to get the wayland surface with Qt < 6.9, newer versions provide it via public API.
+      SET(ADM_QT6_GUIPRIVATE_FOUND 0)
+      IF(UNIX AND NOT APPLE)
+        IF(Qt6Gui_FOUND AND Qt6Gui_VERSION VERSION_LESS "6.9")
+          MESSAGE(STATUS "Checking for GuiPrivate")
+          FIND_PACKAGE(Qt6 COMPONENTS GuiPrivate)
+          IF(Qt6GuiPrivate_FOUND)
+            SET(ADM_QT6_GUIPRIVATE_FOUND 1)
+          ENDIF()
+          IF(NOT ADM_QT6_GUIPRIVATE_FOUND)
+            MESSAGE(WARNING "Private headers of Qt ${Qt6Gui_VERSION} not found, accelerated video display will not work on Wayland. "
+              "Please install the package providing them, e.g. qt6-base-private-dev or qt6-qtbase-private-devel.")
+          ENDIF()
+        ENDIF()
+      ENDIF()
 
       IF(Qt6Core_FOUND AND Qt6Gui_FOUND AND Qt6Widgets_FOUND AND Qt6OpenGLWidgets_FOUND AND Qt6Network_FOUND)
         MESSAGE(STATUS "Qt6 found")
@@ -55,7 +68,7 @@ MACRO(checkQt6)
         SET(QT_QTGUI_LIBRARY ${Qt6Gui_LIBRARIES} ${Qt6Widgets_LIBRARIES} ${Qt6OpenGLWidgets_LIBRARIES})
 
         SET(QT_DEFINITIONS ${Qt6Core_DEFINITIONS} ${Qt6Widgets_DEFINITIONS} ${Qt6OpenGLWidgets_DEFINITIONS} ${Qt6Network_DEFINITIONS})
-        IF(Qt6GuiPrivate_FOUND)
+        IF(ADM_QT6_GUIPRIVATE_FOUND)
           SET(QT_QTGUI_LIBRARY ${QT_QTGUI_LIBRARY} Qt6::GuiPrivate)
           SET(QT_DEFINITIONS ${QT_DEFINITIONS} -DHAVE_QPLATFORM_NATIVE)
         ENDIF()
