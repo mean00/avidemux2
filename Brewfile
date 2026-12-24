@@ -3,6 +3,7 @@
 # Or install to a local prefix: bash setupLocalDeps.sh
 
 brew "cmake"
+brew "ninja"
 brew "pkg-config"
 brew "nasm"
 brew "yasm"

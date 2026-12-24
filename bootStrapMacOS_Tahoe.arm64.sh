@@ -35,7 +35,6 @@ Process()
     if [ "x$debug" = "x1" ] ; then
         DEBUG="-DVERBOSE=1 -DCMAKE_BUILD_TYPE=Debug"
         BASE="${BASE}_debug"
-        BUILDER="CodeBlocks - Unix Makefiles"
     fi
     BUILDDIR="${PWD}/${BASE}"
     FAKEROOT=""

@@ -42,7 +42,7 @@ brew update --quiet
 
 echo "Installing dependencies..."
 brew install \
-    cmake pkg-config nasm yasm \
+    cmake ninja pkg-config nasm yasm \
     qt@6 \
     xvid x264 x265 libvpx aom \
     opus fdk-aac lame libass \
