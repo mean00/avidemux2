@@ -107,6 +107,8 @@ bool MKVCLASS::open(const char *file, ADM_videoStream *s, uint32_t nbAudioTrack,
 
     AVCodecParameters *par = video_st->codecpar;
 #ifndef MUXER_IS_WEBM
+    if(par->codec_tag == MKTAG('V','P','8',' '))
+        par->codec_tag = MKTAG('V','P','8','0');
     if(par->codec_tag == MKTAG('V','P','9',' '))
         par->codec_tag = MKTAG('V','P','9','0');
     if(par->codec_tag == MKTAG('V','C','1',' '))
