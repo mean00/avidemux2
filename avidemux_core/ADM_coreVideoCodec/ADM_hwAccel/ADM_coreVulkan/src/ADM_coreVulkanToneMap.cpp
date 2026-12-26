@@ -25,11 +25,13 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
-#include <string.h>
-#include <vector>
+#include "ADM_inttype.h"
+//
+#include "ADM_coreVulkan_internal.h"
 #include "ADM_default.h"
 #include "ADM_image.h"
-#include "ADM_coreVulkan_internal.h"
+#include <string.h>
+#include <vector>
 
 #ifdef ADM_VK_FRAME_CONVERTER // built with a shader compiler
 #include "ADM_coreVulkanToneMapCore.h"
@@ -119,9 +121,8 @@ static const uint8_t swsDither2[8][8] = {
     {1, 2, 1, 2, 1, 2, 1, 2}, {3, 0, 3, 0, 3, 0, 3, 0}, {1, 2, 1, 2, 1, 2, 1, 2}, {3, 0, 3, 0, 3, 0, 3, 0},
 };
 static const uint8_t swsDither4[8][8] = {
-    {4, 8, 7, 11, 4, 8, 7, 11}, {12, 0, 15, 3, 12, 0, 15, 3}, {6, 10, 5, 9, 6, 10, 5, 9},
-    {14, 2, 13, 1, 14, 2, 13, 1}, {4, 8, 7, 11, 4, 8, 7, 11}, {12, 0, 15, 3, 12, 0, 15, 3},
-    {6, 10, 5, 9, 6, 10, 5, 9},   {14, 2, 13, 1, 14, 2, 13, 1},
+    {4, 8, 7, 11, 4, 8, 7, 11}, {12, 0, 15, 3, 12, 0, 15, 3}, {6, 10, 5, 9, 6, 10, 5, 9}, {14, 2, 13, 1, 14, 2, 13, 1},
+    {4, 8, 7, 11, 4, 8, 7, 11}, {12, 0, 15, 3, 12, 0, 15, 3}, {6, 10, 5, 9, 6, 10, 5, 9}, {14, 2, 13, 1, 14, 2, 13, 1},
 };
 
 /**
@@ -648,7 +649,8 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
         VkDescriptorBufferInfo bi[NB_BINDINGS - 2] = {{params.buf, 0, VK_WHOLE_SIZE},
                                                       {gamut.buf, 0, VK_WHOLE_SIZE},
                                                       {tables.buf, 0, VK_WHOLE_SIZE},
-                                        {outBuf.buf, 0, VK_WHOLE_SIZE}, {peak.buf, 0, VK_WHOLE_SIZE}};
+                                                      {outBuf.buf, 0, VK_WHOLE_SIZE},
+                                                      {peak.buf, 0, VK_WHOLE_SIZE}};
         VkWriteDescriptorSet wr[NB_BINDINGS];
         for (int i = 0; i < NB_BINDINGS; i++)
         {
@@ -690,10 +692,9 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
             vk->BeginCommandBuffer(cmd, &cbbi);
             VkImageMemoryBarrier2 bars[2];
             for (int i = 0; i < nbImg; i++)
-                bars[i] = admVkImageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
-                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                bars[i] = admVkImageBarrier(
+                    vkf->img[i], vkf->layout[i], vkf->access[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = nbImg;
             di.pImageMemoryBarriers = bars;
@@ -727,8 +728,7 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
             if (vr != VK_SUCCESS)
                 break;
             const uint32_t *pk = (const uint32_t *)peak.map;
-            core.submitPeak((const admVkTm::WgRecord *)(pk + 64), pr->blocksX * blocksY,
-                            fs.histogram ? pk : NULL);
+            core.submitPeak((const admVkTm::WgRecord *)(pk + 64), pr->blocksX * blocksY, fs.histogram ? pk : NULL);
         }
 
         //------------------------------------------------------------------
@@ -748,8 +748,7 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
                 if (mp.gamutSerial != gamutSerial)
                 {
                     const VkDeviceSize gsize = (VkDeviceSize)admVkTm::GAMUT_LUT_FLOATS * 4;
-                    if (!gamutStaging.buf &&
-                        !createBuffer(gamutStaging, gsize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true))
+                    if (!gamutStaging.buf && !createBuffer(gamutStaging, gsize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true))
                         break;
                     memcpy(gamutStaging.map, mp.gamutLut, gsize);
                     uploadGamut = true;
@@ -808,9 +807,9 @@ bool admVkFrameConverter::convert(AVFrame *in, const ADMImage *tags, AVFrame *ou
         VkImageMemoryBarrier2 bars[5];
         int nb = 0;
         for (int i = 0; i < nbImg; i++)
-            bars[nb++] = admVkImageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i],
-                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            bars[nb++] =
+                admVkImageBarrier(vkf->img[i], vkf->layout[i], vkf->access[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         for (int i = 0; i < 3; i++)
             bars[nb++] = admVkImageBarrier(ovk->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovk->access[i],
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,

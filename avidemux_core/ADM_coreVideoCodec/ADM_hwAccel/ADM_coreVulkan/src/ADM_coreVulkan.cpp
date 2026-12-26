@@ -11,16 +11,18 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
+#include "ADM_inttype.h"
+//
 #include <set>
+#include <stdlib.h>
+#include <string.h>
 #include <string>
 #include <vector>
-#include <string.h>
-#include <stdlib.h>
 
+#include "ADM_coreVulkan_internal.h"
 #include "ADM_default.h"
 #include "ADM_threads.h"
 #include "prefs.h"
-#include "ADM_coreVulkan_internal.h"
 
 extern "C"
 {
@@ -139,8 +141,9 @@ static bool enumPhysical(AVVulkanDeviceContext *hw, std::vector<VkPhysicalDevice
         (PFN_vkEnumeratePhysicalDevices)hw->get_proc_addr(hw->inst, "vkEnumeratePhysicalDevices");
     PFN_vkGetPhysicalDeviceProperties getProps =
         (PFN_vkGetPhysicalDeviceProperties)hw->get_proc_addr(hw->inst, "vkGetPhysicalDeviceProperties");
-    PFN_vkGetPhysicalDeviceQueueFamilyProperties getQf = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)hw->get_proc_addr(
-        hw->inst, "vkGetPhysicalDeviceQueueFamilyProperties");
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties getQf =
+        (PFN_vkGetPhysicalDeviceQueueFamilyProperties)hw->get_proc_addr(hw->inst,
+                                                                        "vkGetPhysicalDeviceQueueFamilyProperties");
     PFN_vkEnumerateDeviceExtensionProperties getExt =
         (PFN_vkEnumerateDeviceExtensionProperties)hw->get_proc_addr(hw->inst, "vkEnumerateDeviceExtensionProperties");
     if (!enumDev || !getProps)
@@ -264,18 +267,16 @@ void logVideoSupport(AVVulkanDeviceContext *hw)
         for (uint32_t i = 0; i < n; i++)
             supported.insert(ext[i].extensionName);
     }
-    static const char *videoExt[] = {"VK_KHR_video_queue",        "VK_KHR_video_decode_queue",
-                                     "VK_KHR_video_decode_h264",  "VK_KHR_video_decode_h265",
-                                     "VK_KHR_video_decode_av1",   "VK_KHR_video_decode_vp9",
-                                     "VK_KHR_video_encode_queue", "VK_KHR_video_encode_h264",
-                                     "VK_KHR_video_encode_h265",  "VK_KHR_video_encode_av1",
-                                     "VK_KHR_video_maintenance1"};
+    static const char *videoExt[] = {
+        "VK_KHR_video_queue",        "VK_KHR_video_decode_queue", "VK_KHR_video_decode_h264",
+        "VK_KHR_video_decode_h265",  "VK_KHR_video_decode_av1",   "VK_KHR_video_decode_vp9",
+        "VK_KHR_video_encode_queue", "VK_KHR_video_encode_h264",  "VK_KHR_video_encode_h265",
+        "VK_KHR_video_encode_av1",   "VK_KHR_video_maintenance1"};
     std::string line;
     for (size_t i = 0; i < sizeof(videoExt) / sizeof(videoExt[0]); i++)
     {
         const char *e = videoExt[i];
-        line += std::string(" ") + (e + 7) + "=" + (supported.count(e) ? "sup" : "no") +
-                (devExt.count(e) ? "+on" : "");
+        line += std::string(" ") + (e + 7) + "=" + (supported.count(e) ? "sup" : "no") + (devExt.count(e) ? "+on" : "");
     }
     ADM_info("[Vulkan] Video extensions (sup = driver offers it, +on = enabled):%s\n", line.c_str());
     if (!supported.count("VK_KHR_video_queue"))
@@ -324,7 +325,8 @@ bool cacheDevice(void)
     {
         const AVVulkanDeviceQueueFamily &q = hw->qf[i];
         ADM_info("[Vulkan] FFmpeg uses queue family %d for%s%s%s%s%s (%d queue(s), video caps 0x%x)\n", q.idx,
-                 (q.flags & VK_QUEUE_GRAPHICS_BIT) ? " graphics" : "", (q.flags & VK_QUEUE_COMPUTE_BIT) ? " compute" : "",
+                 (q.flags & VK_QUEUE_GRAPHICS_BIT) ? " graphics" : "",
+                 (q.flags & VK_QUEUE_COMPUTE_BIT) ? " compute" : "",
                  (q.flags & VK_QUEUE_TRANSFER_BIT) ? " transfer" : "",
                  (q.flags & VK_QUEUE_VIDEO_DECODE_BIT_KHR) ? " decode" : "",
                  (q.flags & VK_QUEUE_VIDEO_ENCODE_BIT_KHR) ? " encode" : "", q.num, (unsigned)q.video_caps);
@@ -350,12 +352,12 @@ bool cacheDevice(void)
     bool surfaceExt = instExt.count("VK_KHR_surface") &&
                       (instExt.count("VK_KHR_xlib_surface") || instExt.count("VK_KHR_xcb_surface") ||
                        instExt.count("VK_KHR_wayland_surface") || instExt.count("VK_KHR_win32_surface"));
-    presentOk = funcs.swapchainLoaded && surfaceExt && devExt.count("VK_KHR_swapchain") && dynRendering &&
-                sync2 && graphicsQF >= 0;
+    presentOk = funcs.swapchainLoaded && surfaceExt && devExt.count("VK_KHR_swapchain") && dynRendering && sync2 &&
+                graphicsQF >= 0;
     ADM_info("[Vulkan] Presentation %s (surface ext %d, swapchain %d, dynamic rendering %d, sync2 %d, graphics "
              "queue %d)\n",
-             presentOk ? "possible" : "not possible", surfaceExt, (int)devExt.count("VK_KHR_swapchain"),
-             dynRendering, sync2, graphicsQF);
+             presentOk ? "possible" : "not possible", surfaceExt, (int)devExt.count("VK_KHR_swapchain"), dynRendering,
+             sync2, graphicsQF);
     return true;
 }
 
@@ -529,10 +531,9 @@ bool checkDecode(const AVCodecContext *avctx, std::string &why)
     {
     case AV_CODEC_ID_H264:
         h264p.stdProfileIdc = (StdVideoH264ProfileIdc)(prof & ~(AV_PROFILE_H264_CONSTRAINED | AV_PROFILE_H264_INTRA));
-        h264p.pictureLayout =
-            (avctx->field_order == AV_FIELD_UNKNOWN || avctx->field_order == AV_FIELD_PROGRESSIVE)
-                ? VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_PROGRESSIVE_KHR
-                : VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_INTERLACED_INTERLEAVED_LINES_BIT_KHR;
+        h264p.pictureLayout = (avctx->field_order == AV_FIELD_UNKNOWN || avctx->field_order == AV_FIELD_PROGRESSIVE)
+                                  ? VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_PROGRESSIVE_KHR
+                                  : VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_INTERLACED_INTERLEAVED_LINES_BIT_KHR;
         usage.pNext = &h264p;
         dcaps.pNext = &h264c;
         profile.videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
@@ -603,8 +604,8 @@ bool checkDecode(const AVCodecContext *avctx, std::string &why)
         avctx->coded_width > (int)caps.maxCodedExtent.width || avctx->coded_height > (int)caps.maxCodedExtent.height)
     {
         snprintf(buf, sizeof(buf), "size %dx%d outside the device range %ux%u .. %ux%u", avctx->coded_width,
-                 avctx->coded_height, caps.minCodedExtent.width, caps.minCodedExtent.height,
-                 caps.maxCodedExtent.width, caps.maxCodedExtent.height);
+                 avctx->coded_height, caps.minCodedExtent.width, caps.minCodedExtent.height, caps.maxCodedExtent.width,
+                 caps.maxCodedExtent.height);
         why = buf;
         return false;
     }
@@ -886,8 +887,8 @@ bool queryEncodeCaps(int codec, admVkEncodeCaps *out)
         break;
     }
     ADM_info("[Vulkan] Encode caps for %s: quality levels %u, rc modes 0x%x, B-frames %d, max refs %u, max %ux%u\n",
-             encoderName(codec), out->maxQualityLevels, (unsigned)encCaps.rateControlModes, out->bFrames,
-             out->maxRefs, out->maxWidth, out->maxHeight);
+             encoderName(codec), out->maxQualityLevels, (unsigned)encCaps.rateControlModes, out->bFrames, out->maxRefs,
+             out->maxWidth, out->maxHeight);
     return true;
 }
 

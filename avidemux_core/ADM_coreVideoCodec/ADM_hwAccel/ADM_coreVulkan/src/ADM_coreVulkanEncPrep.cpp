@@ -24,12 +24,14 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
-#include <string.h>
-#include "ADM_default.h"
-#include "ADM_image.h"
+#include "ADM_inttype.h"
+//
 #include "ADM_coreVulkan.h"
 #include "ADM_coreVulkanFilter.h"
 #include "ADM_coreVulkan_internal.h"
+#include "ADM_default.h"
+#include "ADM_image.h"
+#include <string.h>
 
 extern "C"
 {
@@ -285,7 +287,8 @@ bool admVkEncodePrep::init(AVBufferRef *encFrames, int thumbW, int thumbH)
     if (!admVkCreateBuffer(vk, device, nv12, nvSize,
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false))
         return false;
-    const VkDeviceSize statSize = 4 * ((VkDeviceSize)tw * th + (VkDeviceSize)statWgX * statWgY * ADM_VK_ENCPREP_HIST_BINS);
+    const VkDeviceSize statSize =
+        4 * ((VkDeviceSize)tw * th + (VkDeviceSize)statWgX * statWgY * ADM_VK_ENCPREP_HIST_BINS);
     if (!admVkCreateBuffer(vk, device, stats, statSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true))
         return false;
 
@@ -448,9 +451,9 @@ bool admVkEncodePrep::prepare(ADMImage *src, AVFrame *dst, uint16_t *thumb, uint
         VkImageMemoryBarrier2 bars[NB_INPUTS + 2];
         int nb = 0;
         for (int i = 0; i < NB_INPUTS; i++)
-            bars[nb++] = admVkImageBarrier(ivf->img[i], ivf->layout[i], ivf->access[i],
-                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            bars[nb++] =
+                admVkImageBarrier(ivf->img[i], ivf->layout[i], ivf->access[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         for (int i = 0; i < nbOut; i++)
             bars[nb++] = admVkImageBarrier(ovf->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovf->access[i],
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -491,8 +494,8 @@ bool admVkEncodePrep::prepare(ADMImage *src, AVFrame *dst, uint16_t *thumb, uint
             r.bufferOffset = p ? sizeY : 0;
             r.bufferRowLength = p ? pitch / 2 : pitch; // texels: R8 / R8G8
             r.bufferImageHeight = p ? h / 2 : h;
-            r.imageSubresource.aspectMask =
-                nbOut == 1 ? (p ? VK_IMAGE_ASPECT_PLANE_1_BIT : VK_IMAGE_ASPECT_PLANE_0_BIT) : VK_IMAGE_ASPECT_COLOR_BIT;
+            r.imageSubresource.aspectMask = nbOut == 1 ? (p ? VK_IMAGE_ASPECT_PLANE_1_BIT : VK_IMAGE_ASPECT_PLANE_0_BIT)
+                                                       : VK_IMAGE_ASPECT_COLOR_BIT;
             r.imageSubresource.layerCount = 1;
             r.imageExtent.width = p ? w / 2 : w;
             r.imageExtent.height = p ? h / 2 : h;

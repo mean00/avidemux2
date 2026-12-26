@@ -11,9 +11,11 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
-#include <string.h>
-#include "ADM_default.h"
+#include "ADM_inttype.h"
+//
 #include "ADM_coreVulkan_internal.h"
+#include "ADM_default.h"
+#include <string.h>
 
 /**
     \fn admVkLoadFuncs
@@ -54,11 +56,10 @@ bool admVkLoadFuncs(admVkFuncs *f, VkInstance inst, VkDevice dev, PFN_vkGetInsta
 #undef LOAD_DEV
 #undef LOAD_DEV_OPT
     f->requiredLoaded = ok;
-    f->swapchainLoaded = f->DestroySurfaceKHR && f->GetPhysicalDeviceSurfaceSupportKHR &&
-                         f->GetPhysicalDeviceSurfaceCapabilitiesKHR && f->GetPhysicalDeviceSurfaceFormatsKHR &&
-                         f->GetPhysicalDeviceSurfacePresentModesKHR && f->CreateSwapchainKHR &&
-                         f->DestroySwapchainKHR && f->GetSwapchainImagesKHR && f->AcquireNextImageKHR &&
-                         f->QueuePresentKHR;
+    f->swapchainLoaded =
+        f->DestroySurfaceKHR && f->GetPhysicalDeviceSurfaceSupportKHR && f->GetPhysicalDeviceSurfaceCapabilitiesKHR &&
+        f->GetPhysicalDeviceSurfaceFormatsKHR && f->GetPhysicalDeviceSurfacePresentModesKHR && f->CreateSwapchainKHR &&
+        f->DestroySwapchainKHR && f->GetSwapchainImagesKHR && f->AcquireNextImageKHR && f->QueuePresentKHR;
     return ok;
 }
 // EOF

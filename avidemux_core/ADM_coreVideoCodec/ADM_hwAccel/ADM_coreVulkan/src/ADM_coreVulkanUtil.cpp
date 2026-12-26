@@ -11,9 +11,12 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
-#include <string.h>
-#include "ADM_default.h"
+
+#include "ADM_inttype.h"
+//
 #include "ADM_coreVulkan_internal.h"
+#include "ADM_default.h"
+#include <string.h>
 
 extern "C"
 {
@@ -24,8 +27,8 @@ extern "C"
 /**
     \fn admVkCreateBuffer
 */
-bool admVkCreateBuffer(const admVkFuncs *vk, VkDevice device, admVkBuf &b, VkDeviceSize size,
-                       VkBufferUsageFlags usage, bool host)
+bool admVkCreateBuffer(const admVkFuncs *vk, VkDevice device, admVkBuf &b, VkDeviceSize size, VkBufferUsageFlags usage,
+                       bool host)
 {
     admVkDestroyBuffer(vk, device, b);
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -111,8 +114,8 @@ VkImageMemoryBarrier2 admVkImageBarrier(VkImage img, VkImageLayout oldLayout, Vk
 /**
     \fn admVkSubmitFrames
 */
-bool admVkSubmitFrames(const admVkFuncs *vk, VkDevice device, VkQueue queue, int qf, VkCommandBuffer cmd,
-                       VkFence fence, int nbFrames, AVVkFrame *const *frames, const int *nbImgs, VkResult *result)
+bool admVkSubmitFrames(const admVkFuncs *vk, VkDevice device, VkQueue queue, int qf, VkCommandBuffer cmd, VkFence fence,
+                       int nbFrames, AVVkFrame *const *frames, const int *nbImgs, VkResult *result)
 {
     enum
     {

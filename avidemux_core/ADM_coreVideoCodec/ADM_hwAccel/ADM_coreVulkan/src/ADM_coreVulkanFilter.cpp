@@ -25,14 +25,16 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
+#include "ADM_inttype.h"
+//
+#include "ADM_coreVulkanFilter.h"
+#include "ADM_coreVulkan_internal.h"
+#include "ADM_default.h"
+#include "ADM_image.h"
+#include <atomic>
 #include <string.h>
 #include <string>
 #include <vector>
-#include <atomic>
-#include "ADM_default.h"
-#include "ADM_image.h"
-#include "ADM_coreVulkanFilter.h"
-#include "ADM_coreVulkan_internal.h"
 
 extern "C"
 {
@@ -417,8 +419,7 @@ bool admVkComputeFilterImpl::fillStaging(ADMImage *src, VkBufferImageCopy *regio
         regions[p] = r;
         off += ((VkDeviceSize)pw * ph + 255) & ~(VkDeviceSize)255;
     }
-    if (staging.size < off &&
-        !admVkCreateBuffer(vk, device, staging, off, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true))
+    if (staging.size < off && !admVkCreateBuffer(vk, device, staging, off, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true))
     {
         ADM_warning("[Vulkan] %s: cannot allocate the upload buffer\n", name.c_str());
         return false;
@@ -602,13 +603,12 @@ bool admVkComputeFilterImpl::process(ADMImage *src, ADMImage *dst, const void *p
                                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
                                                VK_ACCESS_2_TRANSFER_WRITE_BIT);
             else
-                bars[nb++] = admVkImageBarrier(ivf->img[i], ivf->layout[i], ivf->access[i],
-                                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            bars[nb++] = admVkImageBarrier(ovf->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovf->access[i],
-                                           VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                bars[nb++] = admVkImageBarrier(
+                    ivf->img[i], ivf->layout[i], ivf->access[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            bars[nb++] =
+                admVkImageBarrier(ovf->img[i], VK_IMAGE_LAYOUT_UNDEFINED, ovf->access[i], VK_IMAGE_LAYOUT_GENERAL,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.imageMemoryBarrierCount = nb;
@@ -622,10 +622,10 @@ bool admVkComputeFilterImpl::process(ADMImage *src, ADMImage *dst, const void *p
                                          &regions[i]);
             nb = 0;
             for (int i = 0; i < NB_PLANES; i++)
-                bars[nb++] = admVkImageBarrier(ivf->img[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+                bars[nb++] =
+                    admVkImageBarrier(ivf->img[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
             di.imageMemoryBarrierCount = nb;
             vk->CmdPipelineBarrier2(cmd, &di);
         }

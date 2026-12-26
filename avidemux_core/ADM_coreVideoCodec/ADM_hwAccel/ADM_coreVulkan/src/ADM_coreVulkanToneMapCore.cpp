@@ -20,17 +20,19 @@
 #ifndef _USE_MATH_DEFINES
 #define _USE_MATH_DEFINES
 #endif
-#include <cmath>
-#include <cstring>
-#include <cstdlib>
+#include "ADM_inttype.h"
+//
+#include "ADM_coreVulkanToneMapCore.h"
+#include "ADM_default.h"
+#include "ADM_image.h"
+#include "ADM_threads.h"
+#include "ADM_toneMapper.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <pthread.h>
-#include "ADM_default.h"
-#include "ADM_threads.h"
-#include "ADM_image.h"
-#include "ADM_toneMapper.h"
-#include "ADM_coreVulkanToneMapCore.h"
 
 namespace admVkTmPort
 {

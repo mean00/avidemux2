@@ -3,7 +3,6 @@
     \brief Private helpers of ADM_coreVulkan6
  ***************************************************************************/
 #pragma once
-#include "ADM_inttype.h"
 //
 #include "ADM_coreVulkanFuncs.h"
 

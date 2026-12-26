@@ -15,12 +15,14 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
-#include <atomic>
-#include "ADM_default.h"
-#include "ADM_threads.h"
-#include "ADM_image.h"
+#include "ADM_inttype.h"
+//
 #include "ADM_colorspace.h"
 #include "ADM_coreVulkan_internal.h"
+#include "ADM_default.h"
+#include "ADM_image.h"
+#include "ADM_threads.h"
+#include <atomic>
 
 extern "C"
 {
@@ -109,7 +111,6 @@ bool vkMarkUnused(void *instance, void *cookie)
     return true;
 }
 
-
 /**
     \class vkGpuCopy
     \brief Download through our own vkCmdCopyImageToBuffer into a host-cached staging buffer.
@@ -140,9 +141,9 @@ class vkGpuCopy
     bool failed; ///< setup failed once: keep using FFmpeg's path
 
     vkGpuCopy()
-        : device(VK_NULL_HANDLE), vk(NULL), qf(-1), queue(VK_NULL_HANDLE), pool(VK_NULL_HANDLE),
-          cmd(VK_NULL_HANDLE), fence(VK_NULL_HANDLE), buf(VK_NULL_HANDLE), mem(VK_NULL_HANDLE), size(0),
-          coherent(false), mapped(NULL), failed(false)
+        : device(VK_NULL_HANDLE), vk(NULL), qf(-1), queue(VK_NULL_HANDLE), pool(VK_NULL_HANDLE), cmd(VK_NULL_HANDLE),
+          fence(VK_NULL_HANDLE), buf(VK_NULL_HANDLE), mem(VK_NULL_HANDLE), size(0), coherent(false), mapped(NULL),
+          failed(false)
     {
     }
     void releaseBuffer(void)
@@ -324,8 +325,8 @@ bool gpuDownload(ADMImage *image, AVFrame *f)
     if (!(vkfc->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
         return false;
 
-    int bytes;   // per sample
-    int planes;  // 2: Y + interleaved UV, 3: Y U V
+    int bytes;  // per sample
+    int planes; // 2: Y + interleaved UV, 3: Y U V
     switch (hwfc->sw_format)
     {
     case AV_PIX_FMT_NV12:
@@ -418,8 +419,8 @@ bool gpuDownload(ADMImage *image, AVFrame *f)
     vk->CmdPipelineBarrier2(cmd, &di);
 
     for (int p = 0; p < planes; p++)
-        vk->CmdCopyImageToBuffer(cmd, vkf->img[nbImg == 1 ? 0 : p], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                 gpuCopy.buf, 1, &reg[p]);
+        vk->CmdCopyImageToBuffer(cmd, vkf->img[nbImg == 1 ? 0 : p], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpuCopy.buf,
+                                 1, &reg[p]);
 
     // Make the copy visible to the host
     VkMemoryBarrier2 hb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
