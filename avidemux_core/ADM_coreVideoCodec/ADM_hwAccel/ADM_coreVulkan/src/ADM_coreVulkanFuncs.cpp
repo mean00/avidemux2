@@ -13,8 +13,9 @@
  ***************************************************************************/
 #include "ADM_inttype.h"
 //
-#include "ADM_coreVulkan_internal.h"
 #include "ADM_default.h"
+//
+#include "ADM_coreVulkan_internal.h"
 #include <string.h>
 
 /**
