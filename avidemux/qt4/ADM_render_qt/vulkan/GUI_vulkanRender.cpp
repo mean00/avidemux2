@@ -22,8 +22,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-// winbase.h defines CreateSemaphore -> CreateSemaphoreA, which collides with admVkFuncs::CreateSemaphore
-#undef CreateSemaphore
 #endif
 #include "ADM_coreVulkanFuncs.h" // pulls vulkan.h with the platform headers enabled for this TU
 #include "ADM_default.h"

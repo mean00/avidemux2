@@ -21,8 +21,8 @@
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
-#include <vulkan/vulkan.h>
 #include "ADM_coreVulkan.h"
+#include <vulkan/vulkan.h>
 
 // Instance level entry points, all required
 #define ADM_VK_INSTANCE_FUNCS(X)                                                                                       \
@@ -123,6 +123,11 @@
     X(GetSwapchainImagesKHR)                                                                                           \
     X(AcquireNextImageKHR)                                                                                             \
     X(QueuePresentKHR)
+
+// winbase.h defines CreateSemaphore -> CreateSemaphoreA, which collides with admVkFuncs::CreateSemaphore
+#ifdef CreateSemaphore
+#undef CreateSemaphore
+#endif
 
 /**
     \struct admVkFuncs
