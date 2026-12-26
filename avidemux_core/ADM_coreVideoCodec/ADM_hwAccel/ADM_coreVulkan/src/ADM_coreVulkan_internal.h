@@ -3,6 +3,8 @@
     \brief Private helpers of ADM_coreVulkan6
  ***************************************************************************/
 #pragma once
+#include "ADM_inttype.h"
+//
 #include "ADM_coreVulkanFuncs.h"
 
 struct AVVkFrame;
@@ -25,8 +27,8 @@ struct admVkBuf
 };
 
 /// Create b (destroying what it held). host: HOST_VISIBLE | HOST_COHERENT and mapped, else DEVICE_LOCAL if possible
-bool admVkCreateBuffer(const admVkFuncs *vk, VkDevice device, admVkBuf &b, VkDeviceSize size,
-                       VkBufferUsageFlags usage, bool host);
+bool admVkCreateBuffer(const admVkFuncs *vk, VkDevice device, admVkBuf &b, VkDeviceSize size, VkBufferUsageFlags usage,
+                       bool host);
 void admVkDestroyBuffer(const admVkFuncs *vk, VkDevice device, admVkBuf &b);
 /// Whole-image colour barrier, source stage ALL_COMMANDS, no queue family transfer
 VkImageMemoryBarrier2 admVkImageBarrier(VkImage img, VkImageLayout oldLayout, VkAccessFlags2 srcAccess,
@@ -35,5 +37,5 @@ VkImageMemoryBarrier2 admVkImageBarrier(VkImage img, VkImageLayout oldLayout, Vk
 /// Submit cmd on queue (family qf, index 0) with fence, waiting on the timeline semaphores of the first
 /// nbImgs[f] images of every frame and signalling them +1. The semaphore values are bumped on success.
 /// The caller holds the frames' locks.
-bool admVkSubmitFrames(const admVkFuncs *vk, VkDevice device, VkQueue queue, int qf, VkCommandBuffer cmd,
-                       VkFence fence, int nbFrames, AVVkFrame *const *frames, const int *nbImgs, VkResult *result);
+bool admVkSubmitFrames(const admVkFuncs *vk, VkDevice device, VkQueue queue, int qf, VkCommandBuffer cmd, VkFence fence,
+                       int nbFrames, AVVkFrame *const *frames, const int *nbImgs, VkResult *result);
