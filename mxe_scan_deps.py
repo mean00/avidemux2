@@ -21,7 +21,7 @@ SYSTEM_DLLS = {
     "mpr.dll", "psapi.dll", "dnsapi.dll", "uxtheme.dll", "dwmapi.dll", "ntdll.dll",
     "imagehlp.dll", "powrprof.dll", "bcrypt.dll", "d3d9.dll","d3d11.dll", "d3d12.dll", 
     "dwrite.dll", "dxgi.dll", "secur32.dll", "oleaut32.dll", "authz.dll", "userenv.dll",
-    "shcore.dll","wtsapi32.dll"
+    "shcore.dll","wtsapi32.dll","mscms.dll"
 }
 
 def is_system_dll(name):

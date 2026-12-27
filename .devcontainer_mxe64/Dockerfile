@@ -8,6 +8,7 @@ ARG USERNAME=mxe
 
 #RUN  sed -i 's/deb.debian.org/192.168.0.9:3142\/deb.debian.org/g' /etc/apt/sources.list.d/debian.sources 
 #
+#
 RUN sed -i '/^Components:/ s/$/ contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources
 #RUN sed -i '/^Components:/ s/$/ contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian-backports.sources
   #&& sed -i 's/deb.debian.org/192.168.0.9:3142\/deb.debian.org/g' /etc/apt/sources.list.d/debian-backports.sources \
@@ -25,8 +26,7 @@ Pin: release a=trixie-backports
 Pin-Priority: 500
 EOF
 
-RUN apt-get update 
-RUN apt-get install -y \
+RUN apt-get update && apt-get install -y \
     apt-utils \
     bison \
     build-essential \
@@ -150,7 +150,7 @@ EOF
 # Split the build in two to avoid timeouts, not sure that helps
 RUN cd /opt && git clone https://github.com/mxe/mxe.git && cd mxe \
     && echo "MXE_TARGETS := x86_64-w64-mingw32.shared" > settings.mk \
-    && echo "JOBS := 4" >> settings.mk \
+    && echo "JOBS := 2" >> settings.mk \
     && echo "MXE_SILENT_NO_NETWORK :=" >> settings.mk
 
 WORKDIR /opt/mxe
@@ -163,7 +163,7 @@ COPY qt6-qtimageformats-deps.patch /tmp/
 RUN patch -p1 --dry-run < /tmp/qt6-qtimageformats-deps.patch \
     && patch -p1 < /tmp/qt6-qtimageformats-deps.patch || :
 
-RUN make \
+RUN export MAKEFLAGS="-j4" && make \
     nasm \
     fdk-aac \
     lame \
@@ -178,7 +178,23 @@ RUN make \
     x265 \
     xvidcore
 
-RUN make qt6-qttools && echo Done
+# We voluntarily break it in several steps because it takes hours to build
+# The price to pay is layer size, dont care
+RUN export MAKEFLAGS="-j4" && make \
+  qt6-qtdeclarative 
+RUN export MAKEFLAGS="-j4" && make \
+qt6-qtimageformats
+# That one fails easily
+# Disable doc so clang is not neeeded
+RUN cat /opt/mxe/src/qt6-qttools.mk 2>/dev/null || cat /opt/mxe/src/qt/qt6/qt6-qttools.mk
+
+
+RUN sed -i 's/-DFEATURE_{clang,linguist,qdoc}=ON/-DFEATURE_clang=OFF -DFEATURE_linguist=ON -DFEATURE_qdoc=OFF/' \
+    /opt/mxe/src/qt/qt6/qt6-qttools.mk
+
+RUN export MAKEFLAGS="-j4" && \
+ (make qt6-qttools  || (cat /opt/mxe/log/qt6-qttools_x86_64-pc-linux-gnu | tail -n 100 && exit 1)) && echo Done
+#  qt6-qttools && echo Done
 
 ENV PATH="/opt/mxe/usr/bin:/usr/local/bin:/opt/mxe/bin:/opt/mxe/usr/x86_64-pc-linux-gnu/qt6/bin/:${PATH}"
 # --- install libaom
