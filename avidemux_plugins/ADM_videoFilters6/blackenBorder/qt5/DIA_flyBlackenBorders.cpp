@@ -137,66 +137,29 @@ static int bound(int val, int other, int maxx)
  */
 bool    flyBlacken::bandResized(int x,int y,int w, int h)
 {
-
     aprintf("Rubber resized: x=%d, y=%d, w=%d, h=%d\n",x,y,w,h);
-    aprintf("Debug: old values: x=%d, y=%d, w=%d, h=%d\n",_ox,_oy,_ow,_oh);
+
+    const int edges = rubber->resizeEdges();
+    if(!edges)
+        return false;
 
     double halfzoom=_zoom/2-0.01;
-    // try to recalculate values only if these values were actually modified by moving the handles
-    bool leftHandleMoved=false;
-    bool rightHandleMoved=false;
-    if((x+w)==(_ox+_ow) && (y+h)==(_oy+_oh))
-        leftHandleMoved=true;
-    if(x==_ox && y==_oy)
-        rightHandleMoved=true;
-
-    _ox=x;
-    _oy=y;
-    _ow=w;
-    _oh=h;
-
-    bool ignore=false;
-    if(leftHandleMoved && rightHandleMoved) // bogus event
-        ignore=true;
-
     int normX, normY, normW, normH;
     normX=(int)(((double)x+halfzoom)/_zoom);
     normY=(int)(((double)y+halfzoom)/_zoom);
     normW=(int)(((double)w+halfzoom)/_zoom);
     normH=(int)(((double)h+halfzoom)/_zoom);
-
-    // resize the rubberband back into bounds once the user tries to drag handles out of sight
-    bool resizeRubber=false;
-    if(normX<0 || normY<0 || normX+normW>_w || normY+normH>_h)
-    {
-        resizeRubber=true;
-        aprintf("rubberband out of bounds, will be resized back\n");
-    }
-
-    if(ignore)
-    {
-        upload(false,resizeRubber);
-        return false;
-    }
-
-    if(rightHandleMoved)
-    {
-        right=bound(normX,normW,_w)&0xfffe;
-        bottom=bound(normY,normH,_h)&0xfffe;
-    }
-
     if(normX<0) normX=0;
     if(normY<0) normY=0;
 
-    if(leftHandleMoved)
-    {
-        top=normY&0xfffe;
-        left=normX&0xfffe;
-    }
+    // update only the edges dragged by the user
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_LEFT)   left   = normX & 0xfffe;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_TOP)    top    = normY & 0xfffe;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_RIGHT)  right  = bound(normX,normW,_w) & 0xfffe;
+    if(edges & ADM_rubberControl::ADM_RUBBER_EDGE_BOTTOM) bottom = bound(normY,normH,_h) & 0xfffe;
 
-    upload(false,resizeRubber);
+    upload(false,true); // keep rubberband in sync with the rounded values
     sameImage();
-  
     return true; 
 }
 /**
