@@ -159,10 +159,6 @@ COPY fdk-aac.patch /tmp/
 RUN patch -p1 --dry-run < /tmp/fdk-aac.patch \
     && patch -p1 < /tmp/fdk-aac.patch || :
 
-COPY qt6-qtimageformats-deps.patch /tmp/
-RUN patch -p1 --dry-run < /tmp/qt6-qtimageformats-deps.patch \
-    && patch -p1 < /tmp/qt6-qtimageformats-deps.patch || :
-
 RUN export MAKEFLAGS="-j4" && make \
     nasm \
     fdk-aac \
