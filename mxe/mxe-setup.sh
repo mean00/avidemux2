@@ -112,7 +112,13 @@ prepare_sources()
     # MXE commit 1e9a550c43531ae9ce0c53fb07cf949ee36cc06d has added a link time
     # dependency on libdeflate without explicitly requiring the latter.
     # This has broken qt6-qtimageformats build as of 2026-09-21 / 215428b.
-    apply_patch qt6-qtimageformats-deps
+    # The offending part was effectively reverted on 2026-10-20 by MXE commit
+    # 6322156b45a8850c5e812dd6e5d44e1da666cb1d. As long as last known good
+    # revision points to a period of time as the issue persisted, the patch
+    # below is needed.
+    if [ "$use_last_known_good" -eq 1 ]; then
+        apply_patch qt6-qtimageformats-deps
+    fi
 }
 build_mxe()
 {
@@ -130,7 +136,7 @@ build_mxe()
 install_libaom()
 {
     # get and install libaom
-    (AOM_TAG="v3.14.1" "${SRCDIR}/${libaom_script}" "${MXE_ROOT_DIR}") || fail "Failed at libaom"
+    (AOM_TAG="v3.15.3" "${SRCDIR}/${libaom_script}" "${MXE_ROOT_DIR}") || fail "Failed at libaom"
 }
 install_nvidia_headers()
 {
@@ -145,7 +151,7 @@ install_nvidia_headers()
         git clone https://github.com/FFmpeg/nv-codec-headers.git || fail "Cannot clone nv-codec-headers repository"
 
         pushd nv-codec-headers > /dev/null \
-        && git checkout sdk/11.1 \
+        && git checkout sdk/12.1 \
         && sed -i '/PREFIX\ =\ \/usr\/local/d' Makefile \
         && PREFIX="${MXE_ROOT_DIR}/usr/x86_64-w64-mingw32.shared" make install || fail "Cannot install nv-codec-headers"
         popd > /dev/null
@@ -194,11 +200,8 @@ fribidi \
 lame \
 libass \
 libvpx \
-nsis \
 ogg \
 opus \
-qttools \
-qtwinextras \
 qt6-qttools \
 sdl3 \
 vorbis \
