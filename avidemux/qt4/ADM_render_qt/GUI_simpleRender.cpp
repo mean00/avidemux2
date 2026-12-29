@@ -15,6 +15,7 @@
 
 #include <QPaintEngine>
 #include <QPainter>
+#include <QWindow>
 // clang format-off
 #include "ADM_default.h"
 #include "config.h"
@@ -25,6 +26,7 @@
 #include "GUI_accelRender.h"
 #include "GUI_render.h"
 #include "GUI_renderInternal.h"
+#include "ADM_qtx.h"
 #include "GUI_simpleRender.h"
 // clang format-on
 #include "GUI_nullRender.h"
@@ -48,6 +50,8 @@ simpleRender::simpleRender()
     videoBuffer = NULL;
     paintEngineType = -1;
     videoWidget = NULL;
+    nativeWayland = false;
+    backingStore = NULL;
 }
 /**
     \fn simpleRender
@@ -57,6 +61,8 @@ simpleRender::~simpleRender()
     admScopedMutex autoLock(&lock);
     videoWidget->setDrawer(NULL);
     videoWidget->useExternalRedraw(true);
+    delete backingStore;
+    backingStore = NULL;
     ADM_info("Destroying simple render.\n");
     if (videoBuffer)
         delete[] videoBuffer;
@@ -176,7 +182,11 @@ bool simpleRender::init(GUI_WindowInfo *window, uint32_t w, uint32_t h, float zo
     ADM_info("init, simple render. w=%d, h=%d,zoom=%.4f\n", (int)w, (int)h, zoom);
     allocateStuff();
     videoWidget = (ADM_Qvideo *)info.widget;
-    videoWidget->useExternalRedraw(false);
+    // Once the video widget has got a native window, Qt copies the content of the widget from the backing store
+    // of the main window to the wl_subsurface of the widget, but gets the source rectangle wrong with client-side
+    // decorations (at least up to Qt 6.12) and with HiDPI (Qt < 6.10). Keep Qt out of it and use our own store.
+    nativeWayland = admDetectQtEngine() == QT_WAYLAND_ENGINE && videoWidget->windowHandle();
+    videoWidget->useExternalRedraw(nativeWayland);
     videoWidget->setDrawer(this);
     return true;
 }
@@ -190,15 +200,45 @@ bool simpleRender::init(GUI_WindowInfo *window, uint32_t w, uint32_t h, float zo
 bool simpleRender::draw(QWidget *widget, QPaintEvent *ev)
 {
     admScopedMutex autoLock(&lock);
+    if (nativeWayland)
+        return drawWayland(widget);
     QPainter painter(widget);
     if (painter.isActive())
     {
-        const QRect rec = ev->rect();
-        painter.drawImage(rec, myImage);
+        // Not ev->rect(), this would squeeze the entire picture into the exposed area.
+        painter.drawImage(widget->rect(), myImage);
     }
     else
     {
         ADM_warning("Painter inactive!\n");
     }
+    return true;
+}
+
+/**
+ * \brief Draw directly to the window of the video widget, bypassing the backing store of the main window
+ * @param widget
+ * @return
+ */
+bool simpleRender::drawWayland(QWidget *widget)
+{
+    QWindow *window = widget->windowHandle();
+    if (!window || !window->isExposed() || widget->size().isEmpty())
+        return true; // we'll get a paint event once exposed
+    if (!backingStore)
+        backingStore = new QBackingStore(window);
+    if (backingStore->size() != widget->size())
+        backingStore->resize(widget->size());
+    const QRegion region(widget->rect());
+    backingStore->beginPaint(region);
+    {
+        QPainter painter(backingStore->paintDevice());
+        if (myImage.isNull()) // nothing decoded yet, the store is not initialized
+            painter.fillRect(widget->rect(), Qt::black);
+        else
+            painter.drawImage(widget->rect(), myImage);
+    }
+    backingStore->endPaint();
+    backingStore->flush(region);
     return true;
 }

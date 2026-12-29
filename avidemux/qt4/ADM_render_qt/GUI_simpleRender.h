@@ -16,6 +16,7 @@
 #pragma once
 #include "../../qt4/ADM_userInterfaces/ADM_gui/T_preview.h"
 #include "ADM_threads.h"
+#include <QBackingStore>
 #include <QImage>
 #include <QWidget>
 /**
@@ -32,6 +33,8 @@ class simpleRender : public VideoRenderBase, public ADM_QvideoDrawer
     bool allocateStuff(void);
     QImage myImage;
     ADM_Qvideo *videoWidget;
+    bool nativeWayland;          // the video widget is a wl_subsurface
+    QBackingStore *backingStore; // used only if nativeWayland
     admMutex lock;
 
   public:
@@ -51,4 +54,5 @@ class simpleRender : public VideoRenderBase, public ADM_QvideoDrawer
         return "RGB";
     }
     bool draw(QWidget *widget, QPaintEvent *ev);
+    bool drawWayland(QWidget *widget);
 };
