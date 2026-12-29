@@ -34,6 +34,7 @@
 #if defined(__APPLE__) || defined(_WIN32)
 #define TRY_RENDERER_QT(spawn, name) TRY_RENDERER_INTERNAL(spawn, , name)
 #define TRY_RENDERER_SPAWN_ALL(spawn, name) TRY_RENDERER_INTERNAL(spawn, , name)
+#define TRY_RENDERER_SURFACE(spawn, name) TRY_RENDERER_INTERNAL(spawn, , name)
 #else
 #define TRY_RENDERER_QT(spawn, name)                                                                                   \
     if (QT_WAYLAND_ENGINE != admDetectQtEngine())                                                                      \
@@ -45,5 +46,15 @@
         ADM_info("Disabling %s because of Wayland use\n", #name);                                                      \
     }
 #define TRY_RENDERER_SPAWN_ALL(spawn, name) TRY_RENDERER_INTERNAL(spawn, , name)
+// Works on Wayland too, but only if we have got a wl_surface to draw on
+#define TRY_RENDERER_SURFACE(spawn, name)                                                                              \
+    if (QT_WAYLAND_ENGINE != admDetectQtEngine() || ctx.xinfo.windowOpaquePointer)                                     \
+    {                                                                                                                  \
+        TRY_RENDERER_INTERNAL(spawn, , name)                                                                           \
+    }                                                                                                                  \
+    else                                                                                                               \
+    {                                                                                                                  \
+        ADM_warning("Disabling %s, no Wayland surface available\n", name);                                             \
+    }
 #endif
 //
