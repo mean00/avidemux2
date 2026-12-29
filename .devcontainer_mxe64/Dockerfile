@@ -173,25 +173,16 @@ RUN export MAKEFLAGS="-j4" && make \
     x264 \
     x265 \
     xvidcore
-
+#_________________________________________________________________________________
 # We voluntarily break it in several steps because it takes hours to build
 # The price to pay is layer size, dont care
+#_________________________________________________________________________________
 RUN export MAKEFLAGS="-j4" && make \
-  qt6-qtdeclarative 
+  	qt6-qtbase qt6-qtsvg 
 RUN export MAKEFLAGS="-j4" && make \
-qt6-qtimageformats
-# That one fails easily
-# Disable doc so clang is not neeeded
-RUN cat /opt/mxe/src/qt6-qttools.mk 2>/dev/null || cat /opt/mxe/src/qt/qt6/qt6-qttools.mk
-
-
-RUN sed -i 's/-DFEATURE_{clang,linguist,qdoc}=ON/-DFEATURE_clang=OFF -DFEATURE_linguist=ON -DFEATURE_qdoc=OFF/' \
-    /opt/mxe/src/qt/qt6/qt6-qttools.mk
-
-RUN export MAKEFLAGS="-j4" && \
- (make qt6-qttools  || (cat /opt/mxe/log/qt6-qttools_x86_64-pc-linux-gnu | tail -n 100 && exit 1)) && echo Done
-#  qt6-qttools && echo Done
-
+	qt6-qtimageformats
+RUN export MAKEFLAGS="-j4" && make \
+ 	qt6-qtshadertools 
 ENV PATH="/opt/mxe/usr/bin:/usr/local/bin:/opt/mxe/bin:/opt/mxe/usr/x86_64-pc-linux-gnu/qt6/bin/:${PATH}"
 # --- install libaom
 #COPY ./.devcontainer_mxe64/install-libaom.bash /tmp/
@@ -205,4 +196,43 @@ RUN AOM_TAG="v3.14.1" \
 RUN git clone https://github.com/FFmpeg/nv-codec-headers.git && cd nv-codec-headers \
     && git checkout "sdk/11.1" \
     && make install DESTDIR=/opt/mxe/usr/x86_64-w64-mingw32.shared/ PREFIX=/
+ #
+ # This is the big one it can take more than 2h so disable stuff to make it quicker
+ #
+RUN set -eux; \
+    MK_FILE="$(find /opt/mxe/src -name 'qt6-qtdeclarative.mk' | head -n 1)"; \
+    test -n "$MK_FILE"; \
+    echo "Patching MXE recipe: $MK_FILE"; \
+    sed -i "s|-B '\$(BUILD_DIR)'|-B '\$(BUILD_DIR)' \
+    -DQT_BUILD_TESTS=OFF \
+    -DQT_BUILD_EXAMPLES=OFF \
+    -DQT_BUILD_BENCHMARKS=OFF \
+    -DBUILD_TESTING=OFF \
+    -DQT_BUILD_TOOLS_WHEN_CROSSCOMPILING=OFF \
+    -DQT_FEATURE_qml_debug=OFF \
+    -DQT_FEATURE_qml_profiler=OFF \
+    -DQT_FEATURE_qml_preview=OFF \
+    -DQT_FEATURE_quick_designer=OFF \
+    -DQT_FEATURE_quick_particles=OFF \
+    -DQT_FEATURE_quick_controls2_imagine=OFF \
+    -DQT_FEATURE_quick_controls2_material=OFF \
+    -DQT_FEATURE_quick_controls2_universal=OFF \
+    -DQT_FEATURE_quick_controls2_fusion=OFF|" \
+    ${MK_FILE}
+
+# TO DO MANUALLY RUN export MAKEFLAGS="-j6" && \
+  # TO DO MANUALLY make qt6-qtdeclarative 
+#
+#
+#
+RUN sed -i 's/-DFEATURE_{clang,linguist,qdoc}=ON/-DFEATURE_clang=OFF -DFEATURE_linguist=ON -DFEATURE_qdoc=OFF/' \
+    /opt/mxe/src/qt/qt6/qt6-qttools.mk
+# That one fails easily
+# Disable doc so clang is not neeeded
+# TO DO MANUALLY RUN cat /opt/mxe/src/qt6-qttools.mk 2>/dev/null || cat /opt/mxe/src/qt/qt6/qt6-qttools.mk
+# TO DO MANUALLY RUN export MAKEFLAGS="-j4" && \
+ # TO DO MANUALLY (make qt6-qttools  || (cat /opt/mxe/log/qt6-qttools_x86_64-pc-linux-gnu | tail -n 100 && exit 1)) && echo Done
+#  qt6-qttools && echo Done
+
+ENV PATH="/opt/mxe/usr/bin:/usr/local/bin:/opt/mxe/bin:/opt/mxe/usr/x86_64-pc-linux-gnu/qt6/bin/:${PATH}"
 
