@@ -307,6 +307,7 @@ MP4Header::MP4Header(void)
         _videoScale=1;
         _videoFound=0;
         delayRelativeToVideo=0;
+        _textShift=0;
         _flavor=Mp4Regular;
         nbTrex=0;
         for(int i=0;i<_3GP_MAX_TRACKS;i++)
@@ -1047,6 +1048,7 @@ uint8_t    MP4Header::open(const char *name)
         ADM_info("Last video DTS  : %s\n",ADM_us2plain(_tracks[0].index[nb-1].dts));
 
         checkDuplicatedPts();
+        loadTextTracks(fileSize);
         
         return 1;
 }
@@ -1097,6 +1099,7 @@ bool MP4Header::adjustElstDelay(void)
             xmin=scaledDelay;
     }
     ADM_info("Elst minimum = %d us\n",xmin);
+    _textShift-=xmin;
     for(int i=0;i<1+nbAudioTrack;i++)
     {
         int d=xscaledDelay[i]-xmin;
@@ -1121,6 +1124,7 @@ bool MP4Header::shiftTimeBy(uint64_t shift)
 {
         
         ADM_warning("MP4, Must increase pts by %d us\n",(int)shift);
+        _textShift+=shift;
         int nb=(int)_tracks[0].nbIndex;
         for(int i=0;i<nb;i++)
         {

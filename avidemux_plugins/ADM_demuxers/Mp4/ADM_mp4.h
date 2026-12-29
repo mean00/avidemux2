@@ -21,6 +21,7 @@
 #define __3GPHEADER__
 #include "ADM_Video.h"
 #include "ADM_atom.h"
+#include "ADM_textTrack.h"
 #include <vector>
 /**
  */
@@ -189,6 +190,8 @@ public:
         uint64_t offset;
 };
 
+std::string langCodeToIso639(uint16_t code);
+
 /**
     \class MP4Header
 */
@@ -261,6 +264,9 @@ protected:
         bool                          shiftTimeBy(uint64_t shift);
         bool                          shiftTrackByTime(int dex,uint64_t shift);
         bool                          checkDuplicatedPts(void);
+        std::vector <ADM_textTrack>   _textTracks;
+        int64_t                       _textShift; // in us, how much the other tracks have been shifted
+        void                          loadTextTracks(uint64_t fileSize);
          /*********************************/
 	uint32_t                         readPackedLen(adm_atom *tom );
         
@@ -287,6 +293,11 @@ virtual 	WAVHeader              *getAudioInfo(uint32_t i )  ;
 virtual 	uint8_t                 getAudioStream(uint32_t i,ADM_audioStream  **audio);
 virtual         uint8_t                 getNbAudioStreams(void);
 virtual         bool                    unreliableBFramePts (void);
+  //__________________________
+  //				 Text
+  //__________________________
+virtual         uint32_t                getNbTextTracks(void) {return (uint32_t)_textTracks.size();}
+virtual         const ADM_textTrack    *getTextTrack(uint32_t i) {return i<_textTracks.size() ? &_textTracks[i] : NULL;}
 // Frames
   //__________________________
   //				 video

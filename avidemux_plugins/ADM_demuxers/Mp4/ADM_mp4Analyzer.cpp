@@ -58,7 +58,7 @@ typedef enum
     \fn langCodeToIso639
     \brief Stolen from libavcodec/isom.c, original code by François Revol and quink-black.
 */
-static std::string langCodeToIso639(uint16_t code)
+std::string langCodeToIso639(uint16_t code)
 {
     int i;
     const char macLangTab[][4] =
