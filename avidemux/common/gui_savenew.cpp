@@ -482,6 +482,9 @@ void admSaver::setupText(void)
                 continue;
             }
         }
+        // Samples must not overlap
+        if (track.info.kind == ADM_TEXT_TX3G)
+            ADM_flattenTx3g(track);
         tracks.push_back(track);
     }
     muxer->setTextTracks(tracks);

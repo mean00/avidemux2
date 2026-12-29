@@ -22,6 +22,7 @@
 #include "fourcc.h"
 #include "ADM_rgb.h"
 #include "ADM_coreMuxerFfmpeg.h"
+#include "ADM_textConvert.h"
 #include "ADM_muxerUtils.h"
 #include "ADM_coreCodecMapping.h"
 #include "ADM_audioXiphUtils.h"
@@ -448,6 +449,27 @@ bool muxerFFmpeg::addChapters(void)
     return true;
 }
 /**
+    \fn makeChaptersSequential
+    \brief Nested chapters often start at the same time, only keep the innermost ones
+*/
+void muxerFFmpeg::makeChaptersSequential(void)
+{
+    for(size_t i=0;i<textTracks.size();i++)
+    {
+        if(textTracks[i].info.kind!=ADM_TEXT_CHAPTERS) continue;
+        ListOfTextSpans &spans=textTracks[i].spans;
+        size_t keep=0;
+        for(size_t k=0;k<spans.size();k++)
+        {
+            if(k+1<spans.size() && spans[k].stop>spans[k+1].start) spans[k].stop=spans[k+1].start;
+            if(spans[k].stop<spans[k].start+1000) continue;
+            if(keep!=k) spans[keep]=spans[k];
+            keep++;
+        }
+        spans.resize(keep);
+    }
+}
+/**
     \fn initText
     \brief Create the streams for the subtitles
 */
@@ -486,7 +508,13 @@ bool muxerFFmpeg::initText(bool chaptersInHeader)
         AVCodecParameters *par=st->codecpar;
         par->codec_type=AVMEDIA_TYPE_SUBTITLE;
         par->codec_id=codec;
-        ffmpuxerSetExtradata(par,(int)info.codecHeader.size(),(const uint8_t *)info.codecHeader.data());
+        std::string header=info.codecHeader;
+        if(info.kind==ADM_TEXT_TX3G)
+        {
+            if(header.empty()) header=ADM_defaultTextHeader(ADM_TEXT_TX3G);
+            header[0]=(char)((header[0] & 0x3f)|(info.isForced ? 0x80 : 0)); // display flags, all samples are forced or not
+        }
+        ffmpuxerSetExtradata(par,(int)header.size(),(const uint8_t *)header.data());
         st->time_base.num=1;
         st->time_base.den=1000;
         if(info.language.size())
@@ -495,7 +523,11 @@ bool muxerFFmpeg::initText(bool chaptersInHeader)
             av_dict_set(&(st->metadata),"title",info.title.c_str(),0);
         if(info.isDefault) st->disposition|=AV_DISPOSITION_DEFAULT;
         if(info.isForced)  st->disposition|=AV_DISPOSITION_FORCED;
-        if(info.isHearingImpaired) st->disposition|=AV_DISPOSITION_HEARING_IMPAIRED;
+        if(info.isHearingImpaired)
+        {
+            st->disposition|=AV_DISPOSITION_HEARING_IMPAIRED;
+            if(info.kind==ADM_TEXT_TX3G) st->disposition|=AV_DISPOSITION_CAPTIONS; // both are needed
+        }
         ADM_info("FF: Text track %d is stream %d, %s, language %s, %d spans\n",(int)i,st->index,
                 ADM_textKindToString(info.kind),info.language.c_str(),(int)track.spans.size());
         text_st.push_back(muxerTextStream(st,i));
@@ -578,9 +610,12 @@ bool muxerFFmpeg::writeText(uint64_t maxDts)
     for(size_t i=0;i<text_st.size();i++)
     {
         const ListOfTextSpans &spans=textTracks[text_st[i].track].spans;
+        const bool tx3g=textTracks[text_st[i].track].info.kind==ADM_TEXT_TX3G;
         for(size_t &next=text_st[i].next;next<spans.size();next++)
         {
-            if(maxDts!=ADM_NO_PTS && spans[next].start+audioDelay>maxDts) break;
+            // libavformat ends a tx3g sample with an empty one when it gets something else in between
+            const bool adjoining=tx3g && next && spans[next-1].stop==spans[next].start;
+            if(!adjoining && maxDts!=ADM_NO_PTS && spans[next].start+audioDelay>maxDts) break;
             if(false==writeTextSpan(text_st[i],spans[next])) r=false;
         }
     }

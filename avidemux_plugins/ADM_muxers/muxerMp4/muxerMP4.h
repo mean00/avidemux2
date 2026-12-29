@@ -87,6 +87,13 @@ public:
         virtual bool save(void) ;
         virtual bool close(void) ;
         virtual bool useGlobalHeader(void) {return true;}
+        virtual bool supportsTextKind(ADM_textKind kind)
+        {
+#ifndef MUXER_IS_MOV
+            if(muxerConfig.muxerType==MP4_MUXER_PSP) return false;
+#endif
+            return kind==ADM_TEXT_TX3G || kind==ADM_TEXT_CHAPTERS;
+        }
 
 };
 

@@ -98,6 +98,8 @@ protected:
         /// Chapters are written at the end, set chaptersInHeader if the container is not able to do that
         bool initText(bool chaptersInHeader=false);
         bool addChapters(void);
+        /// Chapters must not overlap in some containers
+        void makeChaptersSequential(void);
         bool initialized;
   virtual   const char *getContainerName(void)=0;
 public:

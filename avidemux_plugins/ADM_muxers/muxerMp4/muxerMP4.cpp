@@ -271,6 +271,11 @@ bool MOVCLASS::open(const char *file, ADM_videoStream *s, uint32_t nbAudioTrack,
             if(!strcmp("deu",a[i]->getLanguage().c_str()))
                 a[i]->setLanguage("ger"); // lavf wants it this way, are any other languages affected?
         }
+        for(size_t i = 0; i < textTracks.size(); i++)
+        {
+            if(textTracks[i].info.language == "deu")
+                textTracks[i].info.language = "ger";
+        }
 #endif
         if(initAudio(nbAudioTrack,a)==false)
         {
@@ -281,6 +286,18 @@ bool MOVCLASS::open(const char *file, ADM_videoStream *s, uint32_t nbAudioTrack,
         for(int i=0;i<nbAudioTrack;i++)
         {
             audio_st[i]->disposition |= AV_DISPOSITION_DEFAULT;
+        }
+        // Text, a fragmented file has no other place for chapters than the header
+        makeChaptersSequential();
+#ifndef MUXER_IS_MOV
+        const bool fragmented = muxerConfig.optimize==MP4_MUXER_OPT_FRAGMENT;
+#else
+        const bool fragmented = false;
+#endif
+        if(initText(fragmented)==false)
+        {
+            printf("[MP4] Failed to init text\n");
+            return false;
         }
         // /audio
         int er = avio_open(&(oc->pb), file, AVIO_FLAG_WRITE);
