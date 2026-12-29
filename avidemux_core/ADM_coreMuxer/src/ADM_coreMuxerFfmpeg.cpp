@@ -526,7 +526,8 @@ bool muxerFFmpeg::initText(bool chaptersInHeader)
         if(info.isHearingImpaired)
         {
             st->disposition|=AV_DISPOSITION_HEARING_IMPAIRED;
-            if(info.kind==ADM_TEXT_TX3G) st->disposition|=AV_DISPOSITION_CAPTIONS; // both are needed
+            if(info.kind==ADM_TEXT_TX3G || info.kind==ADM_TEXT_WEBVTT)
+                st->disposition|=AV_DISPOSITION_CAPTIONS; // mp4 and webm need this one
         }
         ADM_info("FF: Text track %d is stream %d, %s, language %s, %d spans\n",(int)i,st->index,
                 ADM_textKindToString(info.kind),info.language.c_str(),(int)track.spans.size());

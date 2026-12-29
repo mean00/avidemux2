@@ -53,8 +53,11 @@ public:
         virtual bool save(void) ;
         virtual bool close(void) ;
         virtual bool useGlobalHeader(void) {return true;}
-#ifndef MUXER_IS_WEBM
-        virtual bool supportsTextKind(ADM_textKind kind) {return kind!=ADM_TEXT_TX3G;}
+        virtual bool supportsTextKind(ADM_textKind kind)
+#ifdef MUXER_IS_WEBM
+        {return kind==ADM_TEXT_WEBVTT || kind==ADM_TEXT_CHAPTERS;}
+#else
+        {return kind!=ADM_TEXT_TX3G;}
 #endif
 };
 
