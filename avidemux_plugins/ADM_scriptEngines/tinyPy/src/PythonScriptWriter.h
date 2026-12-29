@@ -47,6 +47,12 @@ public:
     void setTextTitle(int trackIndex, const std::string &title);
     void setTextFlags(int trackIndex, bool isDefault, bool isForced, bool isHearingImpaired);
     void setTextShift(int trackIndex, int32_t shiftMs);
+    void addChapterTrack();
+    void newTextTrack();
+    void duplicateTextTrack(int trackIndex);
+    void setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text);
+    void addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text);
+    void removeTextSpan(int trackIndex, int file, int span);
 };
 
 #endif

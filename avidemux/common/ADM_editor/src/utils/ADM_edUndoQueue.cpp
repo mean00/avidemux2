@@ -21,7 +21,7 @@
 
 /**
     \fn addToUndoQueue
-    \brief stores the segment layout and markers in the undo queue
+    \brief stores the segment layout, markers and text in the undo queue
 */
 
 bool ADM_Composer::addToUndoQueue(void)
@@ -42,6 +42,8 @@ bool ADM_Composer::addToUndoQueue(void)
     rec.segm=_segments.getSegments();
     rec.markerA=a;
     rec.markerB=b;
+    for(int i=0;i<_segments.getNbRefVideos();i++) // only references, text is not duplicated
+        rec.text.push_back(_segments.getRefVideo(i)->textTracks);
     // ...do some housekeeping...
     uint32_t m=MAX_UNDO_STEPS;
     if(m<10) m=10; // less than 10 undo steps is a bad idea, ignore the limit then
@@ -56,6 +58,25 @@ bool ADM_Composer::addToUndoQueue(void)
     ADM_info("The undo queue has now %d element(s)\n",undoQueue.size());
     _undo_counter=0; // redo should not be available after a new undo-able action has been performed
     return true;
+}
+
+/**
+    \fn restoreText
+    \brief The number of files and tracks may have increased in between
+*/
+void ADM_Composer::restoreText(const undoQueueElem &rec)
+{
+    for(size_t i=0;i<(size_t)_segments.getNbRefVideos();i++)
+    {
+        _VIDEOS *vid=_segments.getRefVideo(i);
+        for(size_t k=0;k<vid->textTracks.size();k++)
+        {
+            if(i<rec.text.size() && k<rec.text[i].size())
+                vid->textTracks[k]=rec.text[i][k];
+            else
+                vid->textTracks[k]=k<vid->textOriginals.size() ? vid->textOriginals[k] : TextTrackRef();
+        }
+    }
 }
 
 /**
@@ -82,6 +103,7 @@ bool ADM_Composer::undo(void)
     _segments.setSegments(rec.segm);
     setMarkerAPts(rec.markerA);
     setMarkerBPts(rec.markerB);
+    restoreText(rec);
     _undo_counter++;
     return true;
 }
@@ -103,6 +125,7 @@ bool ADM_Composer::redo(void)
     _segments.setSegments(rec.segm);
     setMarkerAPts(rec.markerA);
     setMarkerBPts(rec.markerB);
+    restoreText(rec);
     _undo_counter--;
     return true;
 }

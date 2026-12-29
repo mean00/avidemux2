@@ -88,3 +88,6 @@ class ADM_CORESUBTITLES6_EXPORT ADM_textTrack
 
 /// Name of the kind, for display and log
 ADM_CORESUBTITLES6_EXPORT const char *ADM_textKindToString(ADM_textKind kind);
+/// Printable form of binary payloads
+ADM_CORESUBTITLES6_EXPORT std::string ADM_textToHex(const std::string &in);
+ADM_CORESUBTITLES6_EXPORT bool ADM_textFromHex(const std::string &in, std::string &out);

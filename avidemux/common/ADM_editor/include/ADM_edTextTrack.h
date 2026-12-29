@@ -15,10 +15,12 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "ADM_textProject.h"
 #include "ADM_textTrack.h"
 
-/// Tracks never change once loaded, so they can be shared
+/// Editing a track creates a new one, so they can be shared
 typedef std::shared_ptr<const ADM_textTrack> TextTrackRef;
+typedef std::vector<TextTrackRef> ListOfTextTrackRefs;
 
 /**
     \class ADM_edTextTrack
@@ -32,7 +34,9 @@ class ADM_edTextTrack
     ADM_textTrackInfo original; ///< as provided by the demuxer
     bool active;                ///< keep it when saving
     int32_t shiftMs;            ///< delay set by the user
-    ADM_edTextTrack() : active(true), shiftMs(0)
+    bool added;                 ///< not found in any video file, a script must create it
+    int duplicateOf;            ///< track it is a copy of, never a copy itself, -1 if this is not a copy
+    ADM_edTextTrack() : active(true), shiftMs(0), added(false), duplicateOf(-1)
     {
     }
     bool isChapters(void) const

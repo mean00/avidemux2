@@ -116,4 +116,48 @@ const char *ADM_textKindToString(ADM_textKind kind)
     }
     return "???";
 }
+/**
+    \fn ADM_textToHex
+*/
+std::string ADM_textToHex(const std::string &in)
+{
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(in.size() * 2);
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        const uint8_t c = (uint8_t)in[i];
+        out += digits[c >> 4];
+        out += digits[c & 15];
+    }
+    return out;
+}
+/**
+    \fn ADM_textFromHex
+*/
+bool ADM_textFromHex(const std::string &in, std::string &out)
+{
+    std::string result;
+    if (in.size() & 1)
+        return false;
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        const char c = in[i];
+        int v;
+        if (c >= '0' && c <= '9')
+            v = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            v = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            v = c - 'A' + 10;
+        else
+            return false;
+        if (i & 1)
+            result[i / 2] = (char)((uint8_t)result[i / 2] | v);
+        else
+            result += (char)(v << 4);
+    }
+    out = result;
+    return true;
+}
 // EOF

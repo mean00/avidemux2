@@ -73,7 +73,8 @@ public:
       uint32_t currentAudioStream;
       std::vector <ADM_audioStreamTrack *>  audioTracks;
       /* Text part, same index as in the text track pool, may be shorter and may contain empty entries */
-      std::vector <TextTrackRef> textTracks;
+      ListOfTextTrackRefs textTracks;    // possibly edited by the user
+      ListOfTextTrackRefs textOriginals; // as loaded
       
 
       uint32_t _nb_video_frames; /// Really needed ?

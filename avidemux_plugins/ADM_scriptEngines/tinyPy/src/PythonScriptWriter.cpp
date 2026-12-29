@@ -283,6 +283,32 @@ void PythonScriptWriter::setTextShift(int trackIndex, int32_t shiftMs)
 {
     *(this->_stream) << "adm.textSetShift(" << trackIndex << ", " << shiftMs << ")" << std::endl;
 }
+void PythonScriptWriter::addChapterTrack()
+{
+    *(this->_stream) << "adm.textAddChapterTrack()" << std::endl;
+}
+void PythonScriptWriter::newTextTrack()
+{
+    *(this->_stream) << "adm.textNewTrack()" << std::endl;
+}
+void PythonScriptWriter::duplicateTextTrack(int trackIndex)
+{
+    *(this->_stream) << "adm.textDuplicateTrack(" << trackIndex << ")" << std::endl;
+}
+void PythonScriptWriter::setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text)
+{
+    const std::string argument = textArgument(this->_stream, text);
+    *(this->_stream) << "adm.textSetSpan(" << trackIndex << ", " << file << ", " << span << ", " << start << ", " << stop << ", " << argument << ")" << std::endl;
+}
+void PythonScriptWriter::addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text)
+{
+    const std::string argument = textArgument(this->_stream, text);
+    *(this->_stream) << "adm.textAddSpan(" << trackIndex << ", " << file << ", " << start << ", " << stop << ", " << argument << ")" << std::endl;
+}
+void PythonScriptWriter::removeTextSpan(int trackIndex, int file, int span)
+{
+    *(this->_stream) << "adm.textRemoveSpan(" << trackIndex << ", " << file << ", " << span << ")" << std::endl;
+}
 
 /**
  * \fn escapeText

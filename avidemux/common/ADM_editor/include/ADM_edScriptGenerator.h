@@ -26,6 +26,7 @@ public:
         bool end();
         bool saveVideoFilters();
         void saveTextTracks();
+        void saveTextSpans(int track, int scriptTrack, int file);
 };
 
 #endif

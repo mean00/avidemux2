@@ -30,6 +30,15 @@ static bool sameLanguage(const std::string &a, const std::string &b)
     return index >= 0 && index == ADM_getIndexForIso639(b.c_str());
 }
 /**
+    \fn setText
+*/
+static void setText(ListOfTextTrackRefs &list, size_t index, const TextTrackRef track)
+{
+    if (list.size() <= index)
+        list.resize(index + 1);
+    list[index] = track;
+}
+/**
     \fn addTextTracks
     \brief Get the text tracks of a file just loaded. The first file defines which tracks we have,
            the ones of the other files are assigned to them.
@@ -43,6 +52,7 @@ void ADM_Composer::addTextTracks(uint32_t ref)
     std::vector<int> target(nb, -1); // index in the pool
 
     video->textTracks.clear();
+    video->textOriginals.clear();
     if (ref)
     {
         std::vector<bool> used(textTrackPool.size(), false);
@@ -58,6 +68,9 @@ void ADM_Composer::addTextTracks(uint32_t ref)
                 {
                     const ADM_textTrackInfo &mine = track->info;
                     const ADM_textTrackInfo &theirs = textTrackPool[k].original;
+                    // Tracks created by the user are not related to any file
+                    if (textTrackPool[k].added && !textTrackPool[k].isChapters())
+                        continue;
                     if (used[k] || (mine.kind == ADM_TEXT_CHAPTERS) != (theirs.kind == ADM_TEXT_CHAPTERS))
                         continue;
                     if (mine.kind != ADM_TEXT_CHAPTERS)
@@ -97,6 +110,7 @@ void ADM_Composer::addTextTracks(uint32_t ref)
             target[i] = (int)textTrackPool.size();
             textTrackPool.push_back(entry);
         }
+        textTrackPool[target[i]].added = false;
         ADM_textTrackInfo &info = textTrackPool[target[i]].info;
         std::shared_ptr<ADM_textTrack> copy(new ADM_textTrack(*track));
         if (copy->info.kind == ADM_TEXT_ASS && info.kind == ADM_TEXT_ASS)
@@ -111,13 +125,25 @@ void ADM_Composer::addTextTracks(uint32_t ref)
         }
         if (!ADM_convertTextTrack(*copy, info.kind, &info.codecHeader))
             continue;
-        if (video->textTracks.size() <= (size_t)target[i])
-            video->textTracks.resize(target[i] + 1);
-        video->textTracks[target[i]] = copy;
+        // Already sorted. The file may use the same number more than once, but we need something unique.
+        for (size_t k = 0; k < copy->spans.size(); k++)
+            copy->spans[k].order = (uint32_t)k;
+        if (video->textOriginals.size() <= (size_t)target[i])
+            video->textOriginals.resize(target[i] + 1);
+        video->textOriginals[target[i]] = copy;
         ADM_info("Text track %d of file %d is now track %d: %s, language %s, title <%s>, %d spans\n", (int)i, (int)ref,
                  target[i], ADM_textKindToString(info.kind), info.language.c_str(), info.title.c_str(),
                  (int)copy->spans.size());
     }
+    for (size_t i = 0; i < textTrackPool.size(); i++)
+    {
+        const int from = textTrackPool[i].duplicateOf;
+        if (from < 0 || (size_t)from >= video->textOriginals.size())
+            continue;
+        setText(video->textOriginals, i, video->textOriginals[from]);
+        textTrackPool[i].info.codecHeader = textTrackPool[from].info.codecHeader;
+    }
+    video->textTracks = video->textOriginals;
 }
 /**
     \fn getNbTextTracks
@@ -169,7 +195,7 @@ bool ADM_Composer::getEditedText(uint32_t index, uint64_t from, uint64_t to, uin
     const int nbVideos = _segments.getNbRefVideos();
     for (int i = 0; i < nbVideos; i++)
     {
-        const std::vector<TextTrackRef> &tracks = _segments.getRefVideo(i)->textTracks;
+        const ListOfTextTrackRefs &tracks = _segments.getRefVideo(i)->textTracks;
         if (index < tracks.size() && tracks[index])
             ADM_projectText(*tracks[index], i, segments, entry.shiftMs * 1000LL, projected);
     }
@@ -253,5 +279,231 @@ bool ADM_Composer::textSetShift(uint32_t index, int32_t shiftMs)
         return false;
     textTrackPool[index].shiftMs = shiftMs;
     return true;
+}
+/**
+    \fn getTextOfFile
+*/
+TextTrackRef ADM_Composer::getTextOfFile(uint32_t index, uint32_t ref)
+{
+    const _VIDEOS *video = ref < (uint32_t)_segments.getNbRefVideos() ? _segments.getRefVideo(ref) : NULL;
+    return video && index < video->textTracks.size() ? video->textTracks[index] : TextTrackRef();
+}
+/**
+    \fn getOriginalTextOfFile
+*/
+TextTrackRef ADM_Composer::getOriginalTextOfFile(uint32_t index, uint32_t ref)
+{
+    const _VIDEOS *video = ref < (uint32_t)_segments.getNbRefVideos() ? _segments.getRefVideo(ref) : NULL;
+    return video && index < video->textOriginals.size() ? video->textOriginals[index] : TextTrackRef();
+}
+/**
+    \fn setTextOfFile
+    \brief The track must be sorted, the member order of its spans must be unique
+*/
+bool ADM_Composer::setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track)
+{
+    if (index >= textTrackPool.size() || ref >= (uint32_t)_segments.getNbRefVideos())
+    {
+        ADM_warning("No text track %d for file %d\n", (int)index, (int)ref);
+        return false;
+    }
+    ListOfTextTrackRefs &tracks = _segments.getRefVideo(ref)->textTracks;
+    if (tracks.size() <= index)
+        tracks.resize(index + 1);
+    tracks[index] = track;
+    return true;
+}
+/**
+    \fn editableText
+    \brief Get a track which can be modified. Copying it is only needed for the first change, unless
+           the undo queue knows about it.
+*/
+ADM_textTrack *ADM_Composer::editableText(uint32_t index, uint32_t ref)
+{
+    if (index >= textTrackPool.size() || ref >= (uint32_t)_segments.getNbRefVideos())
+    {
+        ADM_warning("No text track %d for file %d\n", (int)index, (int)ref);
+        return NULL;
+    }
+    ListOfTextTrackRefs &tracks = _segments.getRefVideo(ref)->textTracks;
+    if (tracks.size() <= index)
+        tracks.resize(index + 1);
+    if (!tracks[index] || tracks[index].use_count() > 1)
+    {
+        std::shared_ptr<ADM_textTrack> copy(tracks[index] ? new ADM_textTrack(*tracks[index]) : new ADM_textTrack);
+        copy->info = textTrackPool[index].info;
+        tracks[index] = copy;
+    }
+    return const_cast<ADM_textTrack *>(tracks[index].get());
+}
+/**
+    \fn textAddChapterTrack
+*/
+int ADM_Composer::textAddChapterTrack(void)
+{
+    for (size_t i = 0; i < textTrackPool.size(); i++)
+    {
+        if (textTrackPool[i].isChapters())
+            return (int)i;
+    }
+    ADM_edTextTrack entry;
+    entry.info.kind = ADM_TEXT_CHAPTERS;
+    entry.original = entry.info;
+    entry.added = true;
+    textTrackPool.push_back(entry);
+    return (int)textTrackPool.size() - 1;
+}
+/**
+    \fn textNewTrack
+    \brief Muxers convert srt to what they need
+*/
+int ADM_Composer::textNewTrack(void)
+{
+    if (!_segments.getNbRefVideos())
+        return -1;
+    ADM_edTextTrack entry;
+    entry.info.kind = ADM_TEXT_SRT;
+    entry.original = entry.info;
+    entry.added = true;
+    textTrackPool.push_back(entry);
+    return (int)textTrackPool.size() - 1;
+}
+/**
+    \fn textDuplicateTrack
+    \brief The copy has all changes made so far. Reverting it gives the text as loaded.
+*/
+int ADM_Composer::textDuplicateTrack(uint32_t index)
+{
+    if (index >= textTrackPool.size() || textTrackPool[index].isChapters())
+    {
+        ADM_warning("Cannot duplicate text track %d\n", (int)index);
+        return -1;
+    }
+    ADM_edTextTrack entry = textTrackPool[index];
+    entry.added = true;
+    entry.active = true;
+    if (entry.duplicateOf < 0)
+        entry.duplicateOf = (int)index;
+    const uint32_t copy = (uint32_t)textTrackPool.size();
+    textTrackPool.push_back(entry);
+    for (int i = 0; i < _segments.getNbRefVideos(); i++)
+    {
+        _VIDEOS *video = _segments.getRefVideo(i);
+        const TextTrackRef current = getTextOfFile(index, i);
+        setText(video->textOriginals, copy, getOriginalTextOfFile(index, i));
+        setText(video->textTracks, copy, current);
+        // Undo does not remove the track, it must not lose its text either
+        for (size_t k = 0; k < undoQueue.size(); k++)
+        {
+            if ((size_t)i < undoQueue[k].text.size())
+                setText(undoQueue[k].text[i], copy, current);
+        }
+    }
+    return (int)copy;
+}
+/**
+    \fn insertSpan
+    \brief Insert at the right position
+*/
+static void insertSpan(ADM_textTrack *track, const ADM_textSpan &span)
+{
+    ListOfTextSpans &spans = track->spans;
+    size_t low = 0, high = spans.size();
+    while (low < high)
+    {
+        const size_t mid = (low + high) / 2;
+        const ADM_textSpan &s = spans[mid];
+        if (s.start < span.start || (s.start == span.start && s.order < span.order))
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    spans.insert(spans.begin() + low, span);
+}
+/**
+    \fn decodePayload
+    \brief Tx3g is binary, scripts have it as hexadecimal numbers
+*/
+static bool decodePayload(ADM_textKind kind, const std::string &in, std::string &out)
+{
+    out = in;
+    return kind != ADM_TEXT_TX3G || ADM_textFromHex(in, out);
+}
+/**
+    \fn textSetSpan
+*/
+bool ADM_Composer::textSetSpan(uint32_t index, uint32_t ref, uint32_t span, uint64_t start, uint64_t stop,
+                               const std::string &payload)
+{
+    ADM_textTrack *track = editableText(index, ref);
+    ADM_textSpan changed;
+    if (!track || start >= stop || !decodePayload(textTrackPool[index].info.kind, payload, changed.payload))
+    {
+        ADM_warning("Cannot change text %d of track %d\n", (int)span, (int)index);
+        return false;
+    }
+    changed.start = start;
+    changed.stop = stop;
+    changed.order = span;
+    ListOfTextSpans &spans = track->spans;
+    for (size_t i = 0; i < spans.size(); i++)
+    {
+        if (spans[i].order != span)
+            continue;
+        if (spans[i].start == start)
+        {
+            spans[i] = changed;
+            return true;
+        }
+        spans.erase(spans.begin() + i);
+        insertSpan(track, changed);
+        return true;
+    }
+    ADM_warning("No text %d in track %d of file %d\n", (int)span, (int)index, (int)ref);
+    return false;
+}
+/**
+    \fn textAddSpan
+*/
+bool ADM_Composer::textAddSpan(uint32_t index, uint32_t ref, uint64_t start, uint64_t stop, const std::string &payload)
+{
+    ADM_textTrack *track = editableText(index, ref);
+    ADM_textSpan added;
+    if (!track || start >= stop || !decodePayload(textTrackPool[index].info.kind, payload, added.payload))
+    {
+        ADM_warning("Cannot add text to track %d\n", (int)index);
+        return false;
+    }
+    added.start = start;
+    added.stop = stop;
+    // Do not use again the number of a span which has been removed
+    const TextTrackRef original = getOriginalTextOfFile(index, ref);
+    added.order = original ? (uint32_t)original->spans.size() : 0;
+    for (size_t i = 0; i < track->spans.size(); i++)
+    {
+        if (track->spans[i].order >= added.order)
+            added.order = track->spans[i].order + 1;
+    }
+    insertSpan(track, added);
+    return true;
+}
+/**
+    \fn textRemoveSpan
+*/
+bool ADM_Composer::textRemoveSpan(uint32_t index, uint32_t ref, uint32_t span)
+{
+    ADM_textTrack *track = editableText(index, ref);
+    if (!track)
+        return false;
+    for (size_t i = 0; i < track->spans.size(); i++)
+    {
+        if (track->spans[i].order == span)
+        {
+            track->spans.erase(track->spans.begin() + i);
+            return true;
+        }
+    }
+    ADM_warning("No text %d in track %d of file %d\n", (int)span, (int)index, (int)ref);
+    return false;
 }
 // EOF
