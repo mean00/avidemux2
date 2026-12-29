@@ -44,6 +44,7 @@
 // ADM_muxer               *ADM_MuxerSpawnFromIndex(int index);
 #include "ADM_muxerProto.h"
 #include "ADM_textConvert.h"
+#include "prefs.h"
 extern ADM_audioStream *audioCreateEncodingStream(EditableAudioTrack *ed, bool globalHeader, uint64_t startTime);
 extern ADM_audioStream *audioCreateCopyStream(uint64_t startTime, int32_t shift, ADM_edAudioTrack *input,
                                               bool needPerfectAudio);
@@ -72,6 +73,7 @@ class admSaver
     ADM_videoStream *setupVideo(void);
     bool setupAudio();
     void setupText(void);
+    std::vector<ADM_textTrack> textSidecars; // what the container does not support
     ADM_audioStream *audioAccess[ADM_MAX_AUDIO_STREAM]; // audio tracks to feed to the muxer
     int nbAudioTracks;
     Clock ticktock;
@@ -83,6 +85,8 @@ class admSaver
     ~admSaver();
     bool save(void);
 };
+
+extern bool A_textSaveSidecars(const std::string &video, const std::vector<ADM_textTrack> &tracks);
 
 /**
     \fn A_Save
@@ -477,6 +481,14 @@ void admSaver::setupText(void)
                 converted = muxer->supportsTextKind(candidates[k]) && ADM_convertTextTrack(track, candidates[k]);
             if (!converted)
             {
+                bool sidecars = false;
+                prefs->get(FEATURES_SAVE_TEXT_SIDECARS, &sidecars);
+                if (sidecars)
+                {
+                    ADM_info("[textTrack %d] Will be saved to a separate file\n", (int)i);
+                    textSidecars.push_back(track);
+                    continue;
+                }
                 ADM_warning("[textTrack %d] The container does not support %s, it will not be saved\n", (int)i,
                             ADM_textKindToString(track.info.kind));
                 continue;
@@ -578,6 +590,8 @@ bool admSaver::save(void)
         ret = muxer->save();
         if (false == muxer->close())
             ret = false;
+        if (ret && !textSidecars.empty())
+            ret = A_textSaveSidecars(fileName, textSidecars);
     }
     delete muxer;
     muxer = NULL;

@@ -22,6 +22,9 @@
 typedef std::shared_ptr<const ADM_textTrack> TextTrackRef;
 typedef std::vector<TextTrackRef> ListOfTextTrackRefs;
 
+/// Used instead of the number of a file: these are times in the edited video
+#define ADM_TEXT_TIMELINE 0xffffffffU
+
 /**
     \class ADM_edTextTrack
     \brief Entry of the text track pool. The text itself is stored per source file, see _VIDEOS::textTracks,

@@ -51,6 +51,7 @@ SET(ADM_EXE_SRCS
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_play.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_save.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_savenew.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_text.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/main.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_action.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_blackframes.cpp

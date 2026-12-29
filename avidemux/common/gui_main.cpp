@@ -89,6 +89,8 @@ extern bool DIA_textTracks(void);
 extern void GUI_getMarkedRange(uint64_t &start, uint64_t &stop);
 extern bool DIA_chapterTitle(const std::string &range, std::string &title);
 extern bool DIA_textEditor(bool chapters);
+extern void A_textSaveTrack(void);
+extern void A_textImportChapters(void);
 
 static void ReSync(void);
 static void A_RunScript(const char *a);
@@ -498,6 +500,12 @@ void HandleAction(Action action)
         break;
     case ACT_TEXT_ADD_CHAPTER:
         A_addChapter();
+        break;
+    case ACT_TEXT_SAVE_TRACK:
+        A_textSaveTrack();
+        break;
+    case ACT_TEXT_IMPORT_CHAPTERS:
+        A_textImportChapters();
         break;
 
     case ACT_OPEN_VIDEO:

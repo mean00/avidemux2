@@ -189,6 +189,7 @@ protected:
                     ListOfEdTextTracks  textTrackPool;
                     void        addTextTracks(uint32_t ref);
                     ADM_textTrack *editableText(uint32_t index, uint32_t ref);
+                    uint64_t    textFileOffset(uint32_t ref);
 //****************************** /Text **********************************
                     uint8_t     getMagic(const char *name,uint32_t *magic);
                     bool        rederiveFrameType(vidHeader *demuxer);
@@ -425,6 +426,7 @@ public:
         int         textDuplicateTrack(uint32_t index);
         // Times in the edited video, stop may be ADM_NO_PTS and is updated if it is not possible. Can be undone.
         bool        textAddChapter(uint64_t start, uint64_t &stop, const std::string &title);
+        bool        textImportChapters(ADM_textTrack chapters, uint32_t ref); // replaces the current ones, can be undone
         bool        textSetSpan(uint32_t index, uint32_t ref, uint32_t span, uint64_t start, uint64_t stop, const std::string &payload);
         bool        textAddSpan(uint32_t index, uint32_t ref, uint64_t start, uint64_t stop, const std::string &payload);
         bool        textRemoveSpan(uint32_t index, uint32_t ref, uint32_t span);

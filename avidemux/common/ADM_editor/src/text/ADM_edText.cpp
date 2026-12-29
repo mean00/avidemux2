@@ -440,6 +440,91 @@ bool ADM_Composer::textAddChapter(uint64_t start, uint64_t &stop, const std::str
     return setTextOfFile(textAddChapterTrack(), ref, track);
 }
 /**
+    \fn textFileOffset
+    \brief The time zero of a subtitle file is the first picture. We often have to start a bit later because of
+           reordered pictures. If it is more than that, the video really begins later than audio.
+*/
+uint64_t ADM_Composer::textFileOffset(uint32_t ref)
+{
+    const uint64_t first = _segments.getRefVideo(ref)->firstFramePts;
+    return first <= 200 * 1000 ? first : 0;
+}
+/**
+    \fn textImportChapters
+    @param ref file the chapters belong to or ADM_TEXT_TIMELINE
+*/
+bool ADM_Composer::textImportChapters(ADM_textTrack chapters, uint32_t ref)
+{
+    const uint32_t nbFiles = (uint32_t)_segments.getNbRefVideos();
+    const bool timeline = ref == ADM_TEXT_TIMELINE;
+    if (chapters.spans.empty() || (!timeline && ref >= nbFiles))
+        return false;
+    chapters.info.kind = ADM_TEXT_CHAPTERS;
+    int index = -1;
+    for (size_t i = 0; i < textTrackPool.size(); i++)
+    {
+        if (textTrackPool[i].isChapters())
+            index = (int)i;
+    }
+    const int64_t shiftUs = index >= 0 ? textTrackPool[index].shiftMs * 1000LL : 0;
+    std::vector<std::shared_ptr<ADM_textTrack>> tracks(nbFiles);
+    std::vector<uint32_t> order(nbFiles, 0);
+    for (uint32_t i = 0; i < nbFiles; i++)
+    {
+        // Never use a number again
+        const TextTrackRef original = index >= 0 ? getOriginalTextOfFile(index, i) : TextTrackRef();
+        const TextTrackRef current = index >= 0 ? getTextOfFile(index, i) : TextTrackRef();
+        order[i] = original ? (uint32_t)original->spans.size() : 0;
+        for (size_t k = 0; current && k < current->spans.size(); k++)
+            order[i] = std::max(order[i], current->spans[k].order + 1);
+        tracks[i].reset(new ADM_textTrack);
+        tracks[i]->info = index >= 0 ? textTrackPool[index].info : chapters.info;
+    }
+    ListOfTextSegments segments;
+    getTextSegments(segments);
+    int nb = 0;
+    chapters.sort();
+    for (size_t i = 0; i < chapters.spans.size(); i++)
+    {
+        const ADM_textSpan &span = chapters.spans[i];
+        uint32_t file = ref;
+        uint64_t start = span.start;
+        if (timeline)
+        {
+            size_t s = 0;
+            while (s < segments.size() && start >= segments[s].start + segments[s].duration)
+                s++;
+            if (s == segments.size()) // beyond the end
+                break;
+            file = segments[s].reference;
+            if (!ADM_unprojectTime(segments, file, span.start, false, shiftUs, &start))
+                continue;
+        }
+        else
+        {
+            const int64_t shifted = (int64_t)(start + textFileOffset(file)) - shiftUs;
+            start = shifted > 0 ? shifted : 0;
+        }
+        const uint64_t duration = _segments.getRefVideo(file)->_aviheader->getVideoDuration();
+        if (ADM_addChapter(*tracks[file], start, duration, order[file], span.payload))
+        {
+            order[file]++;
+            nb++;
+        }
+    }
+    ADM_info("%d of %d chapters imported\n", nb, (int)chapters.spans.size());
+    if (!nb)
+        return false;
+    addToUndoQueue();
+    index = textAddChapterTrack();
+    for (uint32_t i = 0; i < nbFiles; i++)
+    {
+        if (timeline || i == ref)
+            setTextOfFile(index, i, tracks[i]);
+    }
+    return true;
+}
+/**
     \fn insertSpan
     \brief Insert at the right position
 */
