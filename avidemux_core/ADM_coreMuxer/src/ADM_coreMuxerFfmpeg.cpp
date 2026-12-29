@@ -22,6 +22,7 @@
 #include "fourcc.h"
 #include "ADM_rgb.h"
 #include "ADM_coreMuxerFfmpeg.h"
+#include "ADM_textConvert.h"
 #include "ADM_muxerUtils.h"
 #include "ADM_coreCodecMapping.h"
 #include "ADM_audioXiphUtils.h"
@@ -83,6 +84,7 @@ bool muxerFFmpeg::closeMuxer()
     {
         if(initialized==true)
         {
+            if(!addChapters()) ADM_warning("Cannot add chapters.\n");
             res=av_write_trailer(oc);
             if(res<0)
                 ADM_warning("Error %d writing trailer.\n",res);
@@ -97,6 +99,7 @@ bool muxerFFmpeg::closeMuxer()
         audio_st[i]=NULL;
     }
     video_st=NULL;
+    text_st.clear();
     return res >= 0;
 }
 /**
@@ -413,6 +416,212 @@ bool muxerFFmpeg::initAudio(uint32_t nbAudioTrack,ADM_audioStream **audio)
     ADM_info("FF: Audio initialized, %u tracks.\n", nbAudioTrack);
     return true;
 }
+/**
+    \fn addChapters
+    \brief FFmpeg writes them together with the header or, if there were none yet, when closing the file.
+           The latter is better, the final delay is not known before encoding the first frame.
+*/
+bool muxerFFmpeg::addChapters(void)
+{
+    size_t index=0;
+    while(index<textTracks.size() && textTracks[index].info.kind!=ADM_TEXT_CHAPTERS) index++;
+    if(index==textTracks.size() || !supportsTextKind(ADM_TEXT_CHAPTERS) || oc->nb_chapters) return true;
+
+    const ADM_textTrack &track=textTracks[index];
+    const size_t nb=track.spans.size();
+    if(!nb) return true;
+    oc->chapters=(AVChapter **)av_calloc(nb,sizeof(AVChapter *));
+    if(!oc->chapters) return false;
+    for(size_t i=0;i<nb;i++)
+    {
+        AVChapter *chapter=(AVChapter *)av_mallocz(sizeof(AVChapter));
+        if(!chapter) return false;
+        chapter->id=(int64_t)i+1;
+        chapter->time_base.num=1;
+        chapter->time_base.den=1000*1000;
+        // Encoders with b frames delay everything. There is no need to have a hole at the beginning.
+        chapter->start=track.spans[i].start ? track.spans[i].start+audioDelay : 0;
+        chapter->end=track.spans[i].stop+audioDelay;
+        av_dict_set(&(chapter->metadata),"title",track.spans[i].payload.c_str(),0);
+        oc->chapters[oc->nb_chapters++]=chapter;
+    }
+    ADM_info("FF: %d chapters added.\n",(int)nb);
+    return true;
+}
+/**
+    \fn makeChaptersSequential
+    \brief Nested chapters often start at the same time, only keep the innermost ones
+*/
+void muxerFFmpeg::makeChaptersSequential(void)
+{
+    for(size_t i=0;i<textTracks.size();i++)
+    {
+        if(textTracks[i].info.kind!=ADM_TEXT_CHAPTERS) continue;
+        ListOfTextSpans &spans=textTracks[i].spans;
+        size_t keep=0;
+        for(size_t k=0;k<spans.size();k++)
+        {
+            if(k+1<spans.size() && spans[k].stop>spans[k+1].start) spans[k].stop=spans[k+1].start;
+            if(spans[k].stop<spans[k].start+1000) continue;
+            if(keep!=k) spans[keep]=spans[k];
+            keep++;
+        }
+        spans.resize(keep);
+    }
+}
+/**
+    \fn initText
+    \brief Create the streams for the subtitles
+*/
+bool muxerFFmpeg::initText(bool chaptersInHeader)
+{
+    text_st.clear();
+    for(size_t i=0;i<textTracks.size();i++)
+    {
+        const ADM_textTrack &track=textTracks[i];
+        const ADM_textTrackInfo &info=track.info;
+        if(!supportsTextKind(info.kind))
+        {
+            ADM_warning("%s not supported by this muxer, track ignored.\n",ADM_textKindToString(info.kind));
+            continue;
+        }
+        AVCodecID codec=AV_CODEC_ID_NONE;
+        switch(info.kind)
+        {
+            case ADM_TEXT_CHAPTERS:
+                if(chaptersInHeader && !addChapters()) return false;
+                continue;
+            case ADM_TEXT_SRT:    codec=AV_CODEC_ID_SUBRIP;break;
+            case ADM_TEXT_ASS:    codec=AV_CODEC_ID_ASS;break;
+            case ADM_TEXT_WEBVTT: codec=AV_CODEC_ID_WEBVTT;break;
+            case ADM_TEXT_TX3G:   codec=AV_CODEC_ID_MOV_TEXT;break;
+            default:
+                ADM_assert(0);
+                break;
+        }
+        AVStream *st=avformat_new_stream(oc,NULL);
+        if(!st)
+        {
+            ADM_error("Cannot allocate new stream for text track %d\n",(int)i);
+            return false;
+        }
+        AVCodecParameters *par=st->codecpar;
+        par->codec_type=AVMEDIA_TYPE_SUBTITLE;
+        par->codec_id=codec;
+        std::string header=info.codecHeader;
+        if(info.kind==ADM_TEXT_TX3G)
+        {
+            if(header.empty()) header=ADM_defaultTextHeader(ADM_TEXT_TX3G);
+            header[0]=(char)((header[0] & 0x3f)|(info.isForced ? 0x80 : 0)); // display flags, all samples are forced or not
+        }
+        ffmpuxerSetExtradata(par,(int)header.size(),(const uint8_t *)header.data());
+        st->time_base.num=1;
+        st->time_base.den=1000;
+        if(info.language.size())
+            av_dict_set(&(st->metadata),"language",info.language.c_str(),0);
+        if(info.title.size())
+            av_dict_set(&(st->metadata),"title",info.title.c_str(),0);
+        if(info.isDefault) st->disposition|=AV_DISPOSITION_DEFAULT;
+        if(info.isForced)  st->disposition|=AV_DISPOSITION_FORCED;
+        if(info.isHearingImpaired)
+        {
+            st->disposition|=AV_DISPOSITION_HEARING_IMPAIRED;
+            if(info.kind==ADM_TEXT_TX3G || info.kind==ADM_TEXT_WEBVTT)
+                st->disposition|=AV_DISPOSITION_CAPTIONS; // mp4 and webm need this one
+        }
+        ADM_info("FF: Text track %d is stream %d, %s, language %s, %d spans\n",(int)i,st->index,
+                ADM_textKindToString(info.kind),info.language.c_str(),(int)track.spans.size());
+        text_st.push_back(muxerTextStream(st,i));
+    }
+    return true;
+}
+/**
+    \fn writeTextSpan
+*/
+bool muxerFFmpeg::writeTextSpan(const muxerTextStream &text, const ADM_textSpan &span)
+{
+    const ADM_textKind kind=textTracks[text.track].info.kind;
+    std::string payload=span.payload;
+    std::string id,settings;
+
+    if(kind==ADM_TEXT_ASS)
+    {
+        // ReadOrder must be unique, else players believe they already got that one
+        char order[16];
+        snprintf(order,sizeof(order),"%d,",(int)text.next);
+        payload.insert(0,order);
+    }else if(kind==ADM_TEXT_WEBVTT)
+    {
+        // These two are not part of the text
+        size_t eol=payload.find('\n');
+        if(eol!=std::string::npos)
+        {
+            id=payload.substr(0,eol);
+            payload.erase(0,eol+1);
+        }
+        eol=payload.find('\n');
+        if(eol!=std::string::npos)
+        {
+            settings=payload.substr(0,eol);
+            payload.erase(0,eol+1);
+        }
+    }
+    if(payload.empty()) return true;
+
+    uint64_t start=rescaleLavPts(span.start+audioDelay,&(text.stream->time_base));
+    uint64_t stop=rescaleLavPts(span.stop+audioDelay,&(text.stream->time_base));
+    if(stop<=start) return true;
+
+    av_packet_unref(pkt);
+    if(id.size())
+    {
+        uint8_t *side=av_packet_new_side_data(pkt,AV_PKT_DATA_WEBVTT_IDENTIFIER,id.size());
+        if(side) memcpy(side,id.data(),id.size());
+    }
+    if(settings.size())
+    {
+        uint8_t *side=av_packet_new_side_data(pkt,AV_PKT_DATA_WEBVTT_SETTINGS,settings.size());
+        if(side) memcpy(side,settings.data(),settings.size());
+    }
+    pkt->dts=pkt->pts=start;
+    pkt->duration=stop-start;
+    pkt->stream_index=text.stream->index;
+    pkt->data=(uint8_t *)payload.data();
+    pkt->size=(int)payload.size();
+    pkt->flags|=AV_PKT_FLAG_KEY;
+
+    int er=av_write_frame(oc,pkt);
+    av_packet_unref(pkt);
+    if(er<0)
+    {
+        char str[AV_ERROR_MAX_STRING_SIZE]={0};
+        av_make_error_string(str,AV_ERROR_MAX_STRING_SIZE,er);
+        ADM_warning("Error %d (%s) writing text at %s\n",er,str,ADM_us2plain(span.start));
+        return false;
+    }
+    return true;
+}
+/**
+    \fn writeText
+    \brief Write all spans starting not later than maxDts. Errors are not fatal.
+*/
+bool muxerFFmpeg::writeText(uint64_t maxDts)
+{
+    bool r=true;
+    for(size_t i=0;i<text_st.size();i++)
+    {
+        const ListOfTextSpans &spans=textTracks[text_st[i].track].spans;
+        const bool tx3g=textTracks[text_st[i].track].info.kind==ADM_TEXT_TX3G;
+        for(size_t &next=text_st[i].next;next<spans.size();next++)
+        {
+            // libavformat ends a tx3g sample with an empty one when it gets something else in between
+            const bool adjoining=tx3g && next && spans[next-1].stop==spans[next].start;
+            if(!adjoining && maxDts!=ADM_NO_PTS && spans[next].start+audioDelay>maxDts) break;
+            if(false==writeTextSpan(text_st[i],spans[next])) r=false;
+        }
+    }
+    return r;
+}
 #define AUDIO_BUFFER_SIZE 48000*6*sizeof(float)
 /**
  * \class MuxAudioPacket
@@ -589,6 +798,8 @@ bool muxerFFmpeg::saveLoop(const char *title)
                    // printf("[FF] A:%"PRIu32" ms vs V: %"PRIu32" ms\n",(uint32_t)audioTrack->dts/1000,(uint32_t)(lastVideoDts+videoIncrement)/1000);
                 }
             }
+            // Same for text, all that is left is written after the last frame
+            writeText(gotVideoPacket ? maxAudioDts : ADM_NO_PTS);
         }
 
         if(!gotVideoPacket) break;

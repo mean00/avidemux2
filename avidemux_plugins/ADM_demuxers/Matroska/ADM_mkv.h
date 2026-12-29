@@ -24,6 +24,7 @@
 #include "ADM_aacLatm.h"
 #include "ADM_audioStream.h"
 #include "ADM_ebml.h"
+#include "ADM_textTrack.h"
 #include "DIA_working.h"
 #include <BVector.h>
 #define MKV_MAX_REPEAT_HEADER_SIZE 16
@@ -240,11 +241,38 @@ class mkvAccess : public ADM_audioAccess
     virtual bool getExtraData(uint32_t *l, uint8_t **d);
 };
 
+/**
+    \class mkvTextTrack
+    \brief Subtitle track and how to read its blocks
+*/
+class mkvTextTrack
+{
+  public:
+    uint32_t streamIndex; // Index in mkv, zero for chapters
+    bool zlib;            // Blocks are compressed
+    bool inlineSettings;  // WebM: identifier and settings are the first two lines of the block
+    uint32_t headerRepeatSize;
+    uint8_t headerRepeat[MKV_MAX_REPEAT_HEADER_SIZE];
+    ADM_textTrack track;
+    mkvTextTrack() : streamIndex(0), zlib(false), inlineSettings(false), headerRepeatSize(0)
+    {
+    }
+};
+typedef std::vector<mkvTextTrack> ListOfMkvTextTracks;
+
+bool ADM_mkvCodecToTextKind(const std::string &codec, ADM_textKind *kind);
+bool ADM_mkvWebmVttPayload(const std::string &in, std::string &out);
+bool ADM_mkvInflate(const std::string &in, std::string &out);
+bool ADM_mkvReadString(ADM_ebml_file *parser, uint64_t len, uint64_t maxLen, std::string &out);
+
 #define ADM_MKV_MAX_TRACKS 20
-#define ADM_MKV_INDEX_VERSION (3) // to validate the index file
+#define ADM_MKV_MAX_TEXT_TRACKS 200
+#define ADM_MKV_INDEX_VERSION (5) // to validate the index file
 #define ADM_MKV_INDEX_MAGIC ("MKVINDEX")
 #define ADM_MKV_INDEX_MAGICMARK (0x0123456789ABCDEFull)
 #define ADM_MKV_INDEX_SIZE_LIMIT (1073741824ULL) // max 1GB index file
+class metaToFile;
+class entryDesc;
 /**
     \class mkvHeader
     \brief Matroska demuxer
@@ -267,6 +295,12 @@ class mkvHeader : public vidHeader
     std::vector<uint64_t> _sortedPts;
     std::vector<uint32_t> _framesNoPts;
 
+    ListOfMkvTextTracks _textTracks;
+    int _lastTextTrack;       // Track of the last text block, -1 if it was something else or not usable
+    uint64_t _textBytes;      // Text read so far
+    bool _seekHeadFound;
+    uint64_t _chapterPosition; // Zero if not in the seek head
+
     uint32_t _nbAudioTrack;
     uint32_t _currentAudioTrack;
 
@@ -280,6 +314,7 @@ class mkvHeader : public vidHeader
     uint8_t checkHeader(void *head, uint32_t headlen);
     bool analyzeTracks(ADM_ebml_file *parser);
     uint8_t analyzeOneTrack(void *head, uint32_t headlen);
+    void addTextTrack(const entryDesc *entry);
     uint8_t walk(void *seed);
     uint64_t walkAndFind(void *seed, MKV_ELEM_ID searched);
     int searchTrackFromTid(uint32_t tid);
@@ -298,6 +333,19 @@ class mkvHeader : public vidHeader
     uint8_t indexClusters(ADM_ebml_file *parser);
     uint8_t indexLastCluster(ADM_ebml_file *parser);
     uint8_t indexBlock(ADM_ebml_file *parser, uint64_t size, uint32_t timecodeMS);
+
+    // Text
+    int searchTextTrackFromTid(uint32_t tid);
+    void addTextBlock(ADM_ebml_file *parser, int textTrack, uint64_t tail, uint32_t clusterTimeCodeMs);
+    void completeTextBlock(uint64_t duration, const std::string &additional);
+    bool readBlockAdditions(ADM_ebml_file *parser, uint64_t len, std::string &additional);
+    void saveTextIndex(metaToFile &m);
+    void loadTextIndex(metaToFile &m);
+    void finalizeText(uint64_t duration);
+    bool findChapters(ADM_ebml_file *parser, uint64_t *len);
+    bool readChapters(ADM_ebml_file *parser);
+    bool readEdition(ADM_ebml_file *parser, uint64_t len, ADM_textTrack &chapters, bool *hidden, bool *isDefault);
+    void readChapterAtom(ADM_ebml_file *parser, uint64_t len, int depth, ADM_textTrack &chapters);
 
     uint8_t rescaleTrack(mkvTrak *track, uint32_t durationMs);
 
@@ -341,6 +389,14 @@ class mkvHeader : public vidHeader
     virtual WAVHeader *getAudioInfo(uint32_t i);
     virtual uint8_t getAudioStream(uint32_t i, ADM_audioStream **audio);
     virtual uint8_t getNbAudioStreams(void);
+    virtual uint32_t getNbTextTracks(void)
+    {
+        return _textTracks.size();
+    }
+    virtual const ADM_textTrack *getTextTrack(uint32_t i)
+    {
+        return (i < _textTracks.size()) ? &(_textTracks[i].track) : NULL;
+    }
     // Frames
     //__________________________
     //  video

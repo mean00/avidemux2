@@ -130,6 +130,34 @@ public:
     virtual uint32_t getFrameSize(int count) = 0;
     virtual int  setVideoCodecProfile(const char *codec, const char *profile)=0;
     virtual bool audioSetAudioPoolLanguage(int poolIndex, const char *language)=0;
+    /* Text related, i.e. subtitles and chapters */
+    virtual uint32_t getNbTextTracks(void) = 0; /// all known tracks, active or not
+    virtual const ADM_edTextTrack *getTextTrack(uint32_t index) = 0;
+    /// Get the text as it is after editing. Times are limited to from..to and relative to origin
+    virtual bool getEditedText(uint32_t index, uint64_t from, uint64_t to, uint64_t origin, ADM_textTrack &out) = 0;
+    virtual bool textClearTracks(void) = 0; /// disable all tracks
+    virtual bool textAddTrack(uint32_t index) = 0; /// enable a track
+    virtual bool textSetLanguage(uint32_t index, const std::string &language) = 0;
+    virtual bool textSetTitle(uint32_t index, const std::string &title) = 0;
+    virtual bool textSetFlags(uint32_t index, bool isDefault, bool isForced, bool isHearingImpaired) = 0;
+    virtual bool textSetShift(uint32_t index, int32_t shiftMs) = 0;
+    /* The text itself. Times are the ones of the source file ref, before shift.
+       A span is identified by its member "order", which is unique within a track. */
+    virtual void getTextSegments(ListOfTextSegments &segments) = 0;
+    virtual TextTrackRef getTextOfFile(uint32_t index, uint32_t ref) = 0;         /// may be empty
+    virtual TextTrackRef getOriginalTextOfFile(uint32_t index, uint32_t ref) = 0; /// before any change, may be empty
+    virtual bool setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track) = 0;
+    /// Add a subtitle file. Leave encoding empty for unicode. Its times belong to file ref or, if it is
+    /// ADM_TEXT_TIMELINE, to the edited video. Return the index or -1.
+    virtual int textAddExternal(const std::string &name, const std::string &encoding, uint32_t ref) = 0;
+    virtual int textAddChapterTrack(void) = 0; /// return the index, does nothing if there is one already
+    virtual int textNewTrack(void) = 0;        /// add an empty subtitle track, return the index or -1
+    virtual int textDuplicateTrack(uint32_t index) = 0; /// not for chapters, return the index or -1
+    virtual bool textSetSpan(uint32_t index, uint32_t ref, uint32_t span, uint64_t start, uint64_t stop,
+                             const std::string &payload) = 0;
+    virtual bool textAddSpan(uint32_t index, uint32_t ref, uint64_t start, uint64_t stop,
+                             const std::string &payload) = 0;
+    virtual bool textRemoveSpan(uint32_t index, uint32_t ref, uint32_t span) = 0;
     // var
     virtual bool setVar(const char *key, const char *value)=0;
     virtual const char *getVar(const char *key)=0;

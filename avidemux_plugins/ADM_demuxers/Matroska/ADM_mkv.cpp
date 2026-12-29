@@ -130,6 +130,7 @@ uint8_t mkvHeader::open(const char *name)
     if (ebml.find(ADM_MKV_SECONDARY, MKV_SEGMENT, MKV_SEEK_HEAD, &alen))
     {
         ADM_ebml_file seekHead(&ebml, alen);
+        _seekHeadFound = true;
         tracksElemFound = readSeekHead(&seekHead, &nextHead);
         if (!tracksElemFound && nextHead)
         {
@@ -247,6 +248,8 @@ uint8_t mkvHeader::open(const char *name)
                      enforcePtsGreaterThanDts, frmeMaxDlta);
             for (int i = 0; i < _nbAudioTrack + 1; i++)
                 delayTrack(i, &(_tracks[i]), enforcePtsGreaterThanDts);
+            for (size_t i = 0; i < _textTracks.size(); i++)
+                _textTracks[i].track.shift(enforcePtsGreaterThanDts);
         }
     }
     else
@@ -294,6 +297,7 @@ uint8_t mkvHeader::open(const char *name)
             }
         }
     }
+    finalizeText(_tracks[0].duration);
     _access = new ADM_audioAccess *[_nbAudioTrack];
     _audioStreams = new ADM_audioStream *[_nbAudioTrack];
     for (int i = 0; i < _nbAudioTrack; i++)
@@ -1009,6 +1013,7 @@ void mkvHeader::Dump(void)
 uint8_t mkvHeader::close(void)
 {
     _clusters.clear();
+    _textTracks.clear();
     // CLEANUP!!
     if (_parser)
         delete _parser;
@@ -1082,6 +1087,10 @@ mkvHeader::mkvHeader(void) : vidHeader()
     _cuePosition = 0;
     _segmentPosition = 0;
     _trackPosition = 0;
+    _lastTextTrack = -1;
+    _textBytes = 0;
+    _seekHeadFound = false;
+    _chapterPosition = 0;
     _H264Recovery = 16;
 }
 /**
@@ -1384,7 +1393,7 @@ bool mkvHeader::readSeekHead(ADM_ebml_file *body, uint64_t *nexthead)
         if (!ADM_searchMkvTag((MKV_ELEM_ID)t, &ss, &type))
         {
             printf("[MKV/SeekHead] Tag 0x%" PRIx64 " not found (len %" PRIu64 ")\n", t, len);
-            return false;
+            continue; // The others are still of interest
         }
         ADM_info("Found entry for %s\n", ss);
         if (!item.readElemId(&id, &len))
@@ -1417,6 +1426,10 @@ bool mkvHeader::readSeekHead(ADM_ebml_file *body, uint64_t *nexthead)
         case MKV_CUES:
             _cuePosition = position + _segmentPosition;
             ADM_info("   at position  0x%llx\n", _cuePosition);
+            break;
+        case MKV_CHAPTERS:
+            _chapterPosition = position + _segmentPosition;
+            ADM_info("   at position  0x%llx\n", _chapterPosition);
             break;
         case MKV_TRACKS:
             _trackPosition = position + _segmentPosition;

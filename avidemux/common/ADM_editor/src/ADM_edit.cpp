@@ -750,6 +750,8 @@ uint8_t ADM_Composer::addFile (const char *name)
         return 0;
     }
 
+    addTextTracks(_segments.getNbRefVideos() - 1);
+
     if(fpsTooHigh)
         updateVideoInfo(&info);
 
@@ -1006,6 +1008,9 @@ uint8_t ADM_Composer::cleanup (void)
   markerBPts = 0;
   audioTrackPool.clear();
   activeAudioTracks.clear();
+  textTrackPool.clear();
+  timelineText.clear();
+  timelineOriginals.clear();
   return 1;
 }
 

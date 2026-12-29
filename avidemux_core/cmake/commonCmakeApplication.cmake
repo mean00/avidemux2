@@ -51,6 +51,7 @@ SET(ADM_EXE_SRCS
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_play.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_save.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_savenew.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_text.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/main.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_action.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../common/gui_blackframes.cpp
@@ -90,6 +91,7 @@ SET(coreLibs
   ADM_coreUI6
   ADM_coreUtils6
   ADM_coreSocket6
+  ADM_coreSubtitles6
   ADM_coreVideoEncoder6
   ADM_coreVideoFilter6
 )

@@ -117,6 +117,19 @@ static const MenuEntry _myMenuAudio[] = {
 
 std::vector<MenuEntry> myMenuAudio(_myMenuAudio, _myMenuAudio + sizeof(_myMenuAudio) / sizeof(_myMenuAudio[0]));
 
+static const MenuEntry _myMenuText[] = {
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Select Tracks"), NULL, ACT_TEXT_SELECT_TRACKS, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Edit Track"), NULL, ACT_TEXT_EDIT_TRACK, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Add Subtitle File..."), NULL, ACT_TEXT_ADD_FILE, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Save Track As..."), NULL, ACT_TEXT_SAVE_TRACK, NULL, NULL, 0},
+    {MENU_SEPARATOR, "-", NULL, ACT_DUMMY, NULL, NULL, 1},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Edit Chapters"), NULL, ACT_TEXT_EDIT_CHAPTERS, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Add Chapter Here"), NULL, ACT_TEXT_ADD_CHAPTER, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Import Chapters..."), NULL, ACT_TEXT_IMPORT_CHAPTERS, NULL, NULL, 0},
+};
+
+std::vector<MenuEntry> myMenuText(_myMenuText, _myMenuText + sizeof(_myMenuText) / sizeof(_myMenuText[0]));
+
 static const MenuEntry _myMenuHelp[] = {
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Build Option"), NULL, ACT_BUILT_IN, NULL, NULL, 0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Plugins"), NULL, ACT_PLUGIN_INFO, NULL, NULL, 0},
@@ -145,6 +158,8 @@ static const MenuEntry _myMenuGo[] = {
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Previous Black Frame"), NULL, ACT_PrevBlackFrame, MKICON(prev_black), NULL,
      0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Next Black Frame"), NULL, ACT_NextBlackFrame, MKICON(next_black), NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Previous Chapter"), NULL, ACT_PrevChapter, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Next Chapter"), NULL, ACT_NextChapter, NULL, NULL, 0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "First Frame"), NULL, ACT_Begin, MKICON(player_start), "Home", 0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Last Frame"), NULL, ACT_End, MKICON(player_end), "End", 0},
     {MENU_SEPARATOR, "-", NULL, ACT_DUMMY, NULL, NULL, 1},

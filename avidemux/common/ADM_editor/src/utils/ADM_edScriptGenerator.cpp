@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "ADM_assert.h"
 #include "ADM_edScriptGenerator.h"
 #include "ADM_videoFilters.h"
@@ -195,6 +196,8 @@ void ADM_ScriptGenerator::generateScript(std::iostream& stream,const GeneratorTy
             }
         }
     }
+    if(type==GENERATE_ALL)
+        saveTextTracks();
 	// -------- Muxer -----------------------
 	printf("Scripting muxer\n");
 	this->_scriptWriter->setMuxer(this->_editor->getCurrentMuxer());
@@ -215,6 +218,98 @@ bool ADM_ScriptGenerator::saveVideoFilters()
 		this->_scriptWriter->addVideoFilter(ADM_vf_getPluginFromTag(element->tag), element);
     }
     return true;
+}
+/**
+ * \fn saveTextTracks
+ * \brief Subtitles and chapters, only what differs from the source files
+ */
+void ADM_ScriptGenerator::saveTextTracks()
+{
+    const uint32_t nb = _editor->getNbTextTracks();
+    if (!nb) return;
+    printf("Scripting text tracks\n");
+    // The script has the tracks of all video files first
+    int target = 0;
+    std::vector<int> indices(nb, 0);
+    for (int added = 0; added < 2; added++)
+    {
+        for (uint32_t i = 0; i < nb; i++)
+        {
+            const ADM_edTextTrack *track = _editor->getTextTrack(i);
+            if (track->added != !!added) continue;
+            if (track->duplicateOf >= 0) _scriptWriter->duplicateTextTrack(indices[track->duplicateOf]);
+            else if (added && !track->externalFile.empty())
+                _scriptWriter->addExternalText(track->externalFile, track->encoding,
+                                               track->isTimeline() ? -1 : (int)track->externalRef);
+            else if (added && track->isChapters()) _scriptWriter->addChapterTrack();
+            else if (added) _scriptWriter->newTextTrack();
+            indices[i] = target++;
+        }
+    }
+    _scriptWriter->clearTextTracks();
+    for (uint32_t i = 0; i < nb; i++)
+    {
+        const ADM_edTextTrack *track = _editor->getTextTrack(i);
+        const ADM_textTrackInfo &info = track->info;
+        const ADM_textTrackInfo &original = track->original;
+        const int index = indices[i];
+        if (info.language != original.language)
+            _scriptWriter->setTextLanguage(index, info.language);
+        if (info.title != original.title)
+            _scriptWriter->setTextTitle(index, info.title);
+        if (info.isDefault != original.isDefault || info.isForced != original.isForced ||
+            info.isHearingImpaired != original.isHearingImpaired)
+            _scriptWriter->setTextFlags(index, info.isDefault, info.isForced, info.isHearingImpaired);
+        if (track->shiftMs)
+            _scriptWriter->setTextShift(index, track->shiftMs);
+        for (uint32_t file = 0; file < _editor->getVideoCount(); file++)
+            saveTextSpans(i, index, file);
+        if (track->isTimeline())
+            saveTextSpans(i, index, -1);
+        if (track->active)
+            _scriptWriter->addTextTrack(index);
+    }
+}
+/**
+ * \fn saveTextSpans
+ * \brief Only write the spans changed by the user
+ * @param file -1 stands for the edited video, same as ADM_TEXT_TIMELINE
+ */
+void ADM_ScriptGenerator::saveTextSpans(int track, int scriptTrack, int file)
+{
+    const TextTrackRef edited = _editor->getTextOfFile(track, file);
+    const TextTrackRef original = _editor->getOriginalTextOfFile(track, file);
+    if (edited == original) return;
+
+    const bool binary = _editor->getTextTrack(track)->info.kind == ADM_TEXT_TX3G;
+    const size_t nbOriginal = original ? original->spans.size() : 0;
+    std::vector<bool> found(nbOriginal, false);
+    std::vector<const ADM_textSpan *> added;
+    for (size_t i = 0; edited && i < edited->spans.size(); i++)
+    {
+        const ADM_textSpan &span = edited->spans[i];
+        if (span.order >= nbOriginal)
+        {
+            added.push_back(&span);
+            continue;
+        }
+        found[span.order] = true;
+        const ADM_textSpan &before = original->spans[span.order];
+        if (span.start != before.start || span.stop != before.stop || span.payload != before.payload)
+            _scriptWriter->setTextSpan(scriptTrack, file, span.order, span.start, span.stop,
+                                       binary ? ADM_textToHex(span.payload) : span.payload);
+    }
+    for (size_t i = 0; i < nbOriginal; i++)
+    {
+        if (!found[i])
+            _scriptWriter->removeTextSpan(scriptTrack, file, (int)i);
+    }
+    // Same order as before, so that spans starting at the same time stay as they are
+    std::sort(added.begin(), added.end(),
+              [](const ADM_textSpan *a, const ADM_textSpan *b) { return a->order < b->order; });
+    for (size_t i = 0; i < added.size(); i++)
+        _scriptWriter->addTextSpan(scriptTrack, file, added[i]->start, added[i]->stop,
+                                   binary ? ADM_textToHex(added[i]->payload) : added[i]->payload);
 }
 /**
  * \fn init

@@ -808,6 +808,203 @@ static tp_obj zzpy_setSourceTrackLanguage(TP)
   int r = editor->audioSetAudioPoolLanguage(p0, p1);
   return tp_number(r);
 }
+// textAddChapterTrack -> int editor->textAddChapterTrack(void)
+static tp_obj zzpy_textAddChapterTrack(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int r = editor->textAddChapterTrack();
+  return tp_number(r);
+}
+// textAddExternal -> int editor->textAddExternal(str str int)
+static tp_obj zzpy_textAddExternal(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  const char *p0 = pm.asString();
+  const char *p1 = pm.asString();
+  int p2 = pm.asInt();
+  int r = editor->textAddExternal(p0, p1, p2);
+  return tp_number(r);
+}
+// textAddSpan -> int editor->textAddSpan(int int double double str)
+static tp_obj zzpy_textAddSpan(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int p1 = pm.asInt();
+  double p2 = pm.asDouble();
+  double p3 = pm.asDouble();
+  const char *p4 = pm.asString();
+  int r = editor->textAddSpan(p0, p1, p2, p3, p4);
+  return tp_number(r);
+}
+// textAddTrack -> int editor->textAddTrack(int)
+static tp_obj zzpy_textAddTrack(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int r = editor->textAddTrack(p0);
+  return tp_number(r);
+}
+// textClearTracks -> int editor->textClearTracks(void)
+static tp_obj zzpy_textClearTracks(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int r = editor->textClearTracks();
+  return tp_number(r);
+}
+// textDuplicateTrack -> int editor->textDuplicateTrack(int)
+static tp_obj zzpy_textDuplicateTrack(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int r = editor->textDuplicateTrack(p0);
+  return tp_number(r);
+}
+// textNewTrack -> int editor->textNewTrack(void)
+static tp_obj zzpy_textNewTrack(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int r = editor->textNewTrack();
+  return tp_number(r);
+}
+// textRemoveSpan -> int editor->textRemoveSpan(int int int)
+static tp_obj zzpy_textRemoveSpan(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int p1 = pm.asInt();
+  int p2 = pm.asInt();
+  int r = editor->textRemoveSpan(p0, p1, p2);
+  return tp_number(r);
+}
+// textSetFlags -> int editor->textSetFlags(int int int int)
+static tp_obj zzpy_textSetFlags(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int p1 = pm.asInt();
+  int p2 = pm.asInt();
+  int p3 = pm.asInt();
+  int r = editor->textSetFlags(p0, p1, p2, p3);
+  return tp_number(r);
+}
+// textSetLanguage -> int editor->textSetLanguage(int str)
+static tp_obj zzpy_textSetLanguage(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  const char *p1 = pm.asString();
+  int r = editor->textSetLanguage(p0, p1);
+  return tp_number(r);
+}
+// textSetShift -> int editor->textSetShift(int int)
+static tp_obj zzpy_textSetShift(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int p1 = pm.asInt();
+  int r = editor->textSetShift(p0, p1);
+  return tp_number(r);
+}
+// textSetSpan -> int editor->textSetSpan(int int int double double str)
+static tp_obj zzpy_textSetSpan(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  int p1 = pm.asInt();
+  int p2 = pm.asInt();
+  double p3 = pm.asDouble();
+  double p4 = pm.asDouble();
+  const char *p5 = pm.asString();
+  int r = editor->textSetSpan(p0, p1, p2, p3, p4, p5);
+  return tp_number(r);
+}
+// textSetTitle -> int editor->textSetTitle(int str)
+static tp_obj zzpy_textSetTitle(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int p0 = pm.asInt();
+  const char *p1 = pm.asString();
+  int r = editor->textSetTitle(p0, p1);
+  return tp_number(r);
+}
+// textTotalTracksCount -> int editor->getNbTextTracks(void)
+static tp_obj zzpy_textTotalTracksCount(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  int r = editor->getNbTextTracks();
+  return tp_number(r);
+}
 // videoCodec -> int editor->setVideoCodec(str couples)
 static tp_obj zzpy_videoCodec(TP)
 {
@@ -1088,6 +1285,62 @@ tp_obj zzpy__pyAvidemux_get(tp_vm *vm)
   {
     return tp_method(vm, self, zzpy_setSourceTrackLanguage);
   }
+  if (!strcmp(key, "textAddChapterTrack"))
+  {
+    return tp_method(vm, self, zzpy_textAddChapterTrack);
+  }
+  if (!strcmp(key, "textAddExternal"))
+  {
+    return tp_method(vm, self, zzpy_textAddExternal);
+  }
+  if (!strcmp(key, "textAddSpan"))
+  {
+    return tp_method(vm, self, zzpy_textAddSpan);
+  }
+  if (!strcmp(key, "textAddTrack"))
+  {
+    return tp_method(vm, self, zzpy_textAddTrack);
+  }
+  if (!strcmp(key, "textClearTracks"))
+  {
+    return tp_method(vm, self, zzpy_textClearTracks);
+  }
+  if (!strcmp(key, "textDuplicateTrack"))
+  {
+    return tp_method(vm, self, zzpy_textDuplicateTrack);
+  }
+  if (!strcmp(key, "textNewTrack"))
+  {
+    return tp_method(vm, self, zzpy_textNewTrack);
+  }
+  if (!strcmp(key, "textRemoveSpan"))
+  {
+    return tp_method(vm, self, zzpy_textRemoveSpan);
+  }
+  if (!strcmp(key, "textSetFlags"))
+  {
+    return tp_method(vm, self, zzpy_textSetFlags);
+  }
+  if (!strcmp(key, "textSetLanguage"))
+  {
+    return tp_method(vm, self, zzpy_textSetLanguage);
+  }
+  if (!strcmp(key, "textSetShift"))
+  {
+    return tp_method(vm, self, zzpy_textSetShift);
+  }
+  if (!strcmp(key, "textSetSpan"))
+  {
+    return tp_method(vm, self, zzpy_textSetSpan);
+  }
+  if (!strcmp(key, "textSetTitle"))
+  {
+    return tp_method(vm, self, zzpy_textSetTitle);
+  }
+  if (!strcmp(key, "textTotalTracksCount"))
+  {
+    return tp_method(vm, self, zzpy_textTotalTracksCount);
+  }
   if (!strcmp(key, "videoCodec"))
   {
     return tp_method(vm, self, zzpy_videoCodec);
@@ -1201,6 +1454,20 @@ static tp_obj zzpy__pyAvidemux_help(TP)
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setHDRConfig(int toneMappingMethod, int gamutMethod, int peakDetection, double peakPercentile, double filmStrength, int quality)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setPostProc(int type, int strength, int swapuv)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setSourceTrackLanguage(int track, str language)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddChapterTrack()\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddExternal(str name, str encoding, int file)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddSpan(int track, int file, double start, double stop, str text)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddTrack(int track)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textClearTracks()\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textDuplicateTrack(int track)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textNewTrack()\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textRemoveSpan(int track, int file, int span)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textSetFlags(int track, int isDefault, int isForced, int isHearingImpaired)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textSetLanguage(int track, str language)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textSetShift(int track, int shiftMs)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textSetSpan(int track, int file, int span, double start, double stop, str text)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textSetTitle(int track, str title)\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textTotalTracksCount()\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t videoCodec(str codec, couples)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t videoCodecChangeParam(str codec, couples)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t videoCodecSetProfile(str codec, str profile)\n");

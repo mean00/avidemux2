@@ -13,7 +13,7 @@ FOREACH(inc ADM_core ADM_coreAudioFilter ADM_coreAudioParser ADM_coreAudio ADM_c
         INCLUDE_DIRECTORIES(${ADM_HEADER_DIR}/${inc})
 ENDFOREACH()
 
-FOREACH(inc ADM_coreImage ADM_coreMuxer ADM_coreUI ADM_coreUtils ADM_coreVideoEncoder ADM_coreVideoFilter ADM_coreVideoCodec ADM_coreImageLoader )
+FOREACH(inc ADM_coreImage ADM_coreMuxer ADM_coreSubtitles ADM_coreUI ADM_coreUtils ADM_coreVideoEncoder ADM_coreVideoFilter ADM_coreVideoCodec ADM_coreImageLoader )
         INCLUDE_DIRECTORIES(${ADM_HEADER_DIR}/${inc})
 ENDFOREACH()
 

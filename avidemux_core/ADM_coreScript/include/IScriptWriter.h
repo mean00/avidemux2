@@ -2,6 +2,7 @@
 #define IScriptWriter_h
 
 #include <iostream>
+#include <string>
 
 #include "ADM_inttype.h"
 #include "audiofilter_normalize_param.h"
@@ -45,6 +46,20 @@ public:
     virtual void setAudioShift(int trackIndex, bool active,int32_t shiftMs) = 0;
     virtual void setAudioPoolLanguage(int trackIndex, const char *lang)=0; // ! from pool, not activeAudioTrack
     virtual void addExternalAudioTrack(int trackIndex,const char *file)=0;
+    // Text, i.e. subtitles and chapters. The index is the one in the pool.
+    virtual void clearTextTracks() {}
+    virtual void addTextTrack(int trackIndex) {}
+    virtual void setTextLanguage(int trackIndex, const std::string &language) {}
+    virtual void setTextTitle(int trackIndex, const std::string &title) {}
+    virtual void setTextFlags(int trackIndex, bool isDefault, bool isForced, bool isHearingImpaired) {}
+    virtual void setTextShift(int trackIndex, int32_t shiftMs) {}
+    virtual void addChapterTrack() {}
+    virtual void newTextTrack() {}
+    virtual void duplicateTextTrack(int trackIndex) {}
+    virtual void addExternalText(const std::string &file, const std::string &encoding, int videoFile) {}
+    virtual void setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text) {}
+    virtual void addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text) {}
+    virtual void removeTextSpan(int trackIndex, int file, int span) {}
 };
 
 #endif

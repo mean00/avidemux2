@@ -51,6 +51,8 @@ bool GUI_SeekByTime(int64_t time);
 bool GUI_CoarseSeekByTime(int64_t time);
 void GUI_PrevCutPoint();
 void GUI_NextCutPoint();
+static void GUI_goToChapter(bool next);
+void GUI_GoToTextTime(uint64_t time);
 bool A_jumpToTime(uint32_t hh, uint32_t mm, uint32_t ss, uint32_t ms);
 
 /**
@@ -287,6 +289,12 @@ void HandleAction_Navigate(Action action)
         break;
     case ACT_PrevBlackFrame:
         GUI_PrevBlackFrame();
+        break;
+    case ACT_PrevChapter:
+        GUI_goToChapter(false);
+        break;
+    case ACT_NextChapter:
+        GUI_goToChapter(true);
         break;
     case ACT_End: {
         uint64_t pts = video_body->getLastKeyFramePts();
@@ -709,6 +717,42 @@ bool GUI_CoarseSeekByTime(int64_t time)
 }
 
 /**
+    \fn GUI_goToChapter
+    \brief Go to the start of the previous or next chapter
+*/
+static void GUI_goToChapter(bool next)
+{
+    if (playing || !avifileinfo)
+        return;
+    const uint64_t pts = admPreview::getCurrentPts();
+    // Being at the first frame of a chapter, go to the previous one
+    const uint64_t frame = avifileinfo->fps1000 ? 1000 * 1000 * 1000ULL / avifileinfo->fps1000 : 0;
+    uint64_t target = ADM_NO_PTS;
+    const uint32_t nb = video_body->getNbTextTracks();
+    for (uint32_t i = 0; i < nb; i++)
+    {
+        if (!video_body->getTextTrack(i)->isChapters())
+            continue;
+        ADM_textTrack chapters;
+        video_body->getEditedText(i, 0, video_body->getVideoDuration(), 0, chapters);
+        for (size_t k = 0; k < chapters.spans.size(); k++)
+        {
+            const uint64_t start = chapters.spans[k].start;
+            if (next && start > pts)
+            {
+                target = start;
+                break;
+            }
+            if (!next && start + frame <= pts)
+                target = start;
+        }
+    }
+    if (target == ADM_NO_PTS)
+        return;
+    ADM_info("Seeking to chapter at %s ms\n", ADM_us2plain(target));
+    GUI_GoToTextTime(target);
+}
+/**
     \fn GUI_PrevCutPoint
 */
 void GUI_PrevCutPoint()
@@ -953,6 +997,44 @@ bool GUI_lastFrameBeforePts(uint64_t pts)
     return true;
 }
 
+/**
+    \fn GUI_GoToTextTime
+    \brief Go to the first frame which has the text starting at that time. There is seldom a frame at exactly
+           that time, contrary to what GUI_GoToTime needs.
+*/
+void GUI_GoToTextTime(uint64_t time)
+{
+    if (!GUI_lastFrameBeforePts(time)) // there is nothing before
+    {
+        video_body->rewind();
+        admPreview::samePicture();
+        GUI_setCurrentFrameAndTime();
+    }
+    if (admPreview::getCurrentPts() < time && admPreview::nextPicture())
+        GUI_setCurrentFrameAndTime();
+}
+/**
+    \fn GUI_getMarkedRange
+    \brief What is between the markers. If they are not set, start at the current frame.
+    @param stop ADM_NO_PTS if marker B is not set
+*/
+void GUI_getMarkedRange(uint64_t &start, uint64_t &stop)
+{
+    start = video_body->getMarkerAPts();
+    stop = video_body->getMarkerBPts();
+    if (start > stop)
+        std::swap(start, stop);
+    const bool endIsSet = stop < video_body->getVideoDuration();
+    if (start == stop || (!start && !endIsSet))
+    {
+        start = video_body->getCurrentFramePts();
+        stop = ADM_NO_PTS;
+    }
+    else if (!endIsSet)
+    {
+        stop = ADM_NO_PTS;
+    }
+}
 /**
  * \fn A_timedError
  * \brief display error unless the last error is too recent

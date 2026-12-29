@@ -185,7 +185,15 @@ protected:
                     PoolOfAudioTracks   audioTrackPool;
                     ActiveAudioTracks   activeAudioTracks;
 
-//****************************** Audio **********************************
+//****************************** Text ***********************************
+                    ListOfEdTextTracks  textTrackPool;
+                    ListOfTextTrackRefs timelineText;      // possibly edited by the user
+                    ListOfTextTrackRefs timelineOriginals; // as loaded
+                    ListOfTextTrackRefs *textList(uint32_t ref, bool original);
+                    void        addTextTracks(uint32_t ref);
+                    ADM_textTrack *editableText(uint32_t index, uint32_t ref);
+                    uint64_t    textFileOffset(uint32_t ref);
+//****************************** /Text **********************************
                     uint8_t     getMagic(const char *name,uint32_t *magic);
                     bool        rederiveFrameType(vidHeader *demuxer);
 
@@ -247,11 +255,14 @@ typedef struct
     ListOfSegments segm;
     uint64_t markerA;
     uint64_t markerB;
+    std::vector<ListOfTextTrackRefs> text; // per source file
+    ListOfTextTrackRefs timelineText;
 }undoQueueElem;
 
 typedef std::vector <undoQueueElem> ListOfUndoQueueElements;
 
                     ListOfUndoQueueElements undoQueue;
+                    void        restoreText(const undoQueueElem &rec);
                     uint32_t    _undo_counter; // track the nb of performed undo steps for redo
 public:
                     bool        addToUndoQueue(void);
@@ -399,6 +410,31 @@ public:
         bool        addAudioTrack(int poolIndex); /// Add an audio track in the active tracks
         bool        addExternalAudioTrack(const char *fileName); /// Add audio track from a file
         void        updateDefaultAudioTrack(void);
+
+        // text
+        uint32_t    getNbTextTracks(void);
+        const ADM_edTextTrack *getTextTrack(uint32_t index);
+        bool        getEditedText(uint32_t index, uint64_t from, uint64_t to, uint64_t origin, ADM_textTrack &out);
+        bool        textClearTracks(void);
+        bool        textAddTrack(uint32_t index);
+        bool        textSetLanguage(uint32_t index, const std::string &language);
+        bool        textSetTitle(uint32_t index, const std::string &title);
+        bool        textSetFlags(uint32_t index, bool isDefault, bool isForced, bool isHearingImpaired);
+        bool        textSetShift(uint32_t index, int32_t shiftMs);
+        void        getTextSegments(ListOfTextSegments &segments);
+        TextTrackRef getTextOfFile(uint32_t index, uint32_t ref);
+        TextTrackRef getOriginalTextOfFile(uint32_t index, uint32_t ref);
+        bool        setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track);
+        int         textAddExternal(const std::string &name, const std::string &encoding, uint32_t ref);
+        int         textAddChapterTrack(void);
+        int         textNewTrack(void);
+        int         textDuplicateTrack(uint32_t index);
+        // Times in the edited video, stop may be ADM_NO_PTS and is updated if it is not possible. Can be undone.
+        bool        textAddChapter(uint64_t start, uint64_t &stop, const std::string &title);
+        bool        textImportChapters(ADM_textTrack chapters, uint32_t ref); // replaces the current ones, can be undone
+        bool        textSetSpan(uint32_t index, uint32_t ref, uint32_t span, uint64_t start, uint64_t stop, const std::string &payload);
+        bool        textAddSpan(uint32_t index, uint32_t ref, uint64_t start, uint64_t stop, const std::string &payload);
+        bool        textRemoveSpan(uint32_t index, uint32_t ref, uint32_t span);
 
         bool        seekFrame(int count);
         bool        seekKeyFrame(int count);

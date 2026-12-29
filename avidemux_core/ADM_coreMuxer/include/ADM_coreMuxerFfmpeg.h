@@ -32,6 +32,18 @@ extern "C"
 };
 #define ADM_MAX_AUDIO_STREAM 10
 /**
+    \class muxerTextStream
+    \brief Subtitle track being written
+*/
+class muxerTextStream
+{
+public:
+        AVStream *stream;
+        size_t   track; // Index in textTracks
+        size_t   next;  // Next span to write
+        muxerTextStream(AVStream *s, size_t t) : stream(s),track(t),next(0) {}
+};
+/**
     \class muxerFFmpeg
 */
 class ADM_COREMUXER6_EXPORT muxerFFmpeg : public ADM_muxer
@@ -65,11 +77,14 @@ protected:
                              // by this value. It will be 0 for copy or 0 bframe codec.
 protected:
         bool saveLoop(const char *title);
+        bool writeText(uint64_t maxDts);
+        bool writeTextSpan(const muxerTextStream &text, const ADM_textSpan &span);
 protected:
         const AVOutputFormat *fmt;
         AVFormatContext *oc;
         AVStream *audio_st[ADM_MAX_AUDIO_STREAM];
         AVStream *video_st;
+        std::vector<muxerTextStream> text_st; // Come after the audio streams, chapters are not in there
         AVPacket *pkt;
         int roundup;
         int lavfError;
@@ -79,6 +94,12 @@ protected:
         bool setupMuxer(const char *format,const char *filename);
         bool initVideo(ADM_videoStream *stream);
         bool initAudio(uint32_t nbAudioTrack,ADM_audioStream **audio);
+        /// Create subtitle streams, to be called after initAudio
+        /// Chapters are written at the end, set chaptersInHeader if the container is not able to do that
+        bool initText(bool chaptersInHeader=false);
+        bool addChapters(void);
+        /// Chapters must not overlap in some containers
+        void makeChaptersSequential(void);
         bool initialized;
   virtual   const char *getContainerName(void)=0;
 public:

@@ -43,6 +43,8 @@
 */
 // ADM_muxer               *ADM_MuxerSpawnFromIndex(int index);
 #include "ADM_muxerProto.h"
+#include "ADM_textConvert.h"
+#include "prefs.h"
 extern ADM_audioStream *audioCreateEncodingStream(EditableAudioTrack *ed, bool globalHeader, uint64_t startTime);
 extern ADM_audioStream *audioCreateCopyStream(uint64_t startTime, int32_t shift, ADM_edAudioTrack *input,
                                               bool needPerfectAudio);
@@ -70,6 +72,8 @@ class admSaver
     ADM_coreVideoEncoder *handleFirstPass(ADM_coreVideoEncoder *pass1);
     ADM_videoStream *setupVideo(void);
     bool setupAudio();
+    void setupText(void);
+    std::vector<ADM_textTrack> textSidecars; // what the container does not support
     ADM_audioStream *audioAccess[ADM_MAX_AUDIO_STREAM]; // audio tracks to feed to the muxer
     int nbAudioTracks;
     Clock ticktock;
@@ -81,6 +85,8 @@ class admSaver
     ~admSaver();
     bool save(void);
 };
+
+extern bool A_textSaveSidecars(const std::string &video, const std::vector<ADM_textTrack> &tracks);
 
 /**
     \fn A_Save
@@ -448,6 +454,54 @@ bool admSaver::setupAudio()
     return r;
 }
 /**
+    \fn setupText
+    \brief Give subtitles and chapters to the muxer, using a format it supports
+*/
+void admSaver::setupText(void)
+{
+    std::vector<ADM_textTrack> tracks;
+    const uint32_t nb = video_body->getNbTextTracks();
+    for (uint32_t i = 0; i < nb; i++)
+    {
+        if (!video_body->getTextTrack(i)->active)
+            continue;
+        ADM_textTrack track;
+        video_body->getEditedText(i, startAudioTime, markerB, startAudioTime, track);
+        if (track.spans.empty())
+        {
+            ADM_info("[textTrack %d] Nothing left after editing, skipping it\n", (int)i);
+            continue;
+        }
+        if (!muxer->supportsTextKind(track.info.kind))
+        {
+            // Starting with the one which is able to keep most of it
+            static const ADM_textKind candidates[] = {ADM_TEXT_ASS, ADM_TEXT_SRT, ADM_TEXT_WEBVTT, ADM_TEXT_TX3G};
+            bool converted = false;
+            for (int k = track.info.kind == ADM_TEXT_TX3G ? 1 : 0; k < 4 && !converted; k++)
+                converted = muxer->supportsTextKind(candidates[k]) && ADM_convertTextTrack(track, candidates[k]);
+            if (!converted)
+            {
+                bool sidecars = false;
+                prefs->get(FEATURES_SAVE_TEXT_SIDECARS, &sidecars);
+                if (sidecars)
+                {
+                    ADM_info("[textTrack %d] Will be saved to a separate file\n", (int)i);
+                    textSidecars.push_back(track);
+                    continue;
+                }
+                ADM_warning("[textTrack %d] The container does not support %s, it will not be saved\n", (int)i,
+                            ADM_textKindToString(track.info.kind));
+                continue;
+            }
+        }
+        // Samples must not overlap
+        if (track.info.kind == ADM_TEXT_TX3G)
+            ADM_flattenTx3g(track);
+        tracks.push_back(track);
+    }
+    muxer->setTextTracks(tracks);
+}
+/**
     \fn save
     \brief Prepare the audio and video tracks and feed them to the muxer
 */
@@ -526,6 +580,7 @@ bool admSaver::save(void)
         muxer = NULL;
         return false;
     }
+    setupText();
     if (!muxer->open(fileName.c_str(), video, nbAudioTracks, audioAccess))
     {
         GUI_Error_HIG(QT_TRANSLATE_NOOP("adm", "Muxer"), QT_TRANSLATE_NOOP("adm", "Cannot open "));
@@ -535,6 +590,8 @@ bool admSaver::save(void)
         ret = muxer->save();
         if (false == muxer->close())
             ret = false;
+        if (ret && !textSidecars.empty())
+            ret = A_textSaveSidecars(fileName, textSidecars);
     }
     delete muxer;
     muxer = NULL;

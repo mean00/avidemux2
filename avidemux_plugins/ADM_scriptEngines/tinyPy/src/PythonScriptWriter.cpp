@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "PythonScriptWriter.h"
 #include "ADM_coreVideoEncoderInternal.h"
 #include "ADM_muxerInternal.h"
@@ -6,6 +7,8 @@
 #include "ADM_edAudioTrackExternal.h"
 
 static char *escapeString(const char *in);
+static std::string escapeText(const std::string &in);
+static std::string textArgument(std::iostream *stream, const std::string &text);
 
 PythonScriptWriter::PythonScriptWriter()
 {
@@ -253,6 +256,110 @@ void PythonScriptWriter::dumpConfCouple(CONFcouple *c)
         }
     }
     *(this->_stream) << str;
+}
+
+void PythonScriptWriter::clearTextTracks()
+{
+    *(this->_stream) << "adm.textClearTracks()" << std::endl;
+}
+void PythonScriptWriter::addTextTrack(int trackIndex)
+{
+    *(this->_stream) << "adm.textAddTrack(" << trackIndex << ")" << std::endl;
+}
+void PythonScriptWriter::setTextLanguage(int trackIndex, const std::string &language)
+{
+    *(this->_stream) << "adm.textSetLanguage(" << trackIndex << ", \"" << escapeText(language) << "\")" << std::endl;
+}
+void PythonScriptWriter::setTextTitle(int trackIndex, const std::string &title)
+{
+    const std::string argument = textArgument(this->_stream, title);
+    *(this->_stream) << "adm.textSetTitle(" << trackIndex << ", " << argument << ")" << std::endl;
+}
+void PythonScriptWriter::setTextFlags(int trackIndex, bool isDefault, bool isForced, bool isHearingImpaired)
+{
+    *(this->_stream) << "adm.textSetFlags(" << trackIndex << ", " << isDefault << ", " << isForced << ", " << isHearingImpaired << ")" << std::endl;
+}
+void PythonScriptWriter::setTextShift(int trackIndex, int32_t shiftMs)
+{
+    *(this->_stream) << "adm.textSetShift(" << trackIndex << ", " << shiftMs << ")" << std::endl;
+}
+void PythonScriptWriter::addChapterTrack()
+{
+    *(this->_stream) << "adm.textAddChapterTrack()" << std::endl;
+}
+void PythonScriptWriter::newTextTrack()
+{
+    *(this->_stream) << "adm.textNewTrack()" << std::endl;
+}
+void PythonScriptWriter::duplicateTextTrack(int trackIndex)
+{
+    *(this->_stream) << "adm.textDuplicateTrack(" << trackIndex << ")" << std::endl;
+}
+void PythonScriptWriter::addExternalText(const std::string &file, const std::string &encoding, int videoFile)
+{
+    const std::string argument = textArgument(this->_stream, file);
+    *(this->_stream) << "adm.textAddExternal(" << argument << ", \"" << escapeText(encoding) << "\", " << videoFile << ")" << std::endl;
+}
+void PythonScriptWriter::setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text)
+{
+    const std::string argument = textArgument(this->_stream, text);
+    *(this->_stream) << "adm.textSetSpan(" << trackIndex << ", " << file << ", " << span << ", " << start << ", " << stop << ", " << argument << ")" << std::endl;
+}
+void PythonScriptWriter::addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text)
+{
+    const std::string argument = textArgument(this->_stream, text);
+    *(this->_stream) << "adm.textAddSpan(" << trackIndex << ", " << file << ", " << start << ", " << stop << ", " << argument << ")" << std::endl;
+}
+void PythonScriptWriter::removeTextSpan(int trackIndex, int file, int span)
+{
+    *(this->_stream) << "adm.textRemoveSpan(" << trackIndex << ", " << file << ", " << span << ")" << std::endl;
+}
+
+/**
+ * \fn escapeText
+ * \brief Same as escapeString for text which may contain line breaks.
+ */
+std::string escapeText(const std::string &in)
+{
+    std::string out;
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        switch (in[i])
+        {
+            case '\\': out += "\\\\"; break;
+            case '\"': out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            case '\0': break;
+            default: out += in[i]; break;
+        }
+    }
+    return out;
+}
+
+/**
+ * \fn textArgument
+ * \brief Get what to use as function argument. TinyPy cannot execute lines with more than about
+ *        1000 bytes, a long text is written piece by piece to a variable before.
+ */
+std::string textArgument(std::iostream *stream, const std::string &text)
+{
+    const size_t maxPiece = 200;
+    if (text.size() <= maxPiece)
+        return "\"" + escapeText(text) + "\"";
+    *stream << "longText = \"\"" << std::endl;
+    size_t start = 0;
+    while (start < text.size())
+    {
+        size_t stop = std::min(start + maxPiece, text.size());
+        // Do not split UTF-8 characters
+        while (stop < text.size() && stop > start + maxPiece - 4 && (text[stop] & 0xC0) == 0x80)
+            stop--;
+        *stream << "longText += \"" << escapeText(text.substr(start, stop - start)) << "\"" << std::endl;
+        start = stop;
+    }
+    return "longText";
 }
 
 /**

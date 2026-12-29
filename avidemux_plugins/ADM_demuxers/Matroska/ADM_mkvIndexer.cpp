@@ -91,6 +91,9 @@ uint8_t mkvHeader::indexLastCluster(ADM_ebml_file *parser)
         case MKV_BLOCK_GROUP: {
             // printf("Block Group\n");
             ADM_ebml_file blockGroup(parser, len);
+            uint64_t blockDuration = 0;
+            std::string additional;
+            _lastTextTrack = -1;
             while (!blockGroup.finished())
             {
                 if (!blockGroup.readElemId(&id, &len))
@@ -113,8 +116,17 @@ uint8_t mkvHeader::indexLastCluster(ADM_ebml_file *parser)
                 case MKV_SIMPLE_BLOCK:
                     res = indexBlock(&blockGroup, len, cdx->Dts);
                     break;
+                case MKV_BLOCK_DURATION:
+                    blockDuration = blockGroup.readUnsignedInt(len);
+                    break;
+                case MKV_BLOCK_ADDITIONS:
+                    if (_textTracks.empty() || !readBlockAdditions(&blockGroup, len, additional))
+                        additional.clear();
+                    break;
                 }
             }
+            // The duration may be stored before or after the block
+            completeTextBlock(blockDuration, additional);
         }
         break; // Block Group
         }
@@ -138,6 +150,9 @@ uint8_t mkvHeader::indexBlock(ADM_ebml_file *parser, uint64_t len, uint32_t clus
     // printf("Wanted %u got %u\n",_tracks[0].streamIndex,tid);
     if (track == -1) // dont care track
     {
+        int textTrack = searchTextTrackFromTid(tid);
+        if (textTrack != -1)
+            addTextBlock(parser, textTrack, tail, clusterTimeCodeMs);
         parser->seek(tail);
         return 1; // we do only video here...
     }
@@ -773,6 +788,7 @@ bool mkvHeader::loadIndex(const std::string &idxName, uint64_t fileSize)
             if (m.readUnsignedInt() != ADM_MKV_INDEX_MAGICMARK)
                 throw "Invalid index structure";
         }
+        loadTextIndex(m);
     }
     catch (char const *e)
     {
@@ -837,6 +853,7 @@ void mkvHeader::saveIndex(const std::string &idxName, uint64_t fileSize, bool ov
 
             m.writeUnsignedInt(ADM_MKV_INDEX_MAGICMARK);
         }
+        saveTextIndex(m);
 
         m.finishIndexFile();
     }
@@ -964,6 +981,8 @@ uint8_t mkvHeader::indexClusters(ADM_ebml_file *parser)
     delete _work;
     _work = NULL;
     // ADM_info("[MKV] Found %u clusters\n",(int)_clusters.size());
+    if (res == ADM_OK)
+        readChapters(parser);
 
     if (idxt == ADM_IDX_WRITE_TO_DISK)
     {

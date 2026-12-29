@@ -100,6 +100,47 @@ static bool updateSrtTiming(ListOfSubtitleLines &lines)
 }
 #endif
 /**
+ * \fn readWholeFile
+ * \brief Read the complete file into a string, return false if it cannot be read
+ */
+static bool readWholeFile(const char *file, std::string &content)
+{
+    FILE *fd=ADM_fopen(file,"rb");
+    if(!fd)
+    {
+        ADM_warning("Cannot open subtitle %s\n",file);
+        return false;
+    }
+    content.clear();
+    char chunk[4096];
+    size_t n;
+    while((n=fread(chunk,1,sizeof(chunk),fd))>0)
+        content.append(chunk,n);
+    bool r=!ferror(fd);
+    fclose(fd);
+    if(!r)
+        ADM_warning("Error reading subtitle %s\n",file);
+    return r;
+}
+/**
+ * \fn nextLine
+ * \brief Get the line starting at pos without its CR/LF and advance pos, return false at the end
+ */
+static bool nextLine(const std::string &content, size_t &pos, std::string &line)
+{
+    if(pos>=content.size()) return false;
+    size_t eol=content.find('\n',pos);
+    size_t next=content.size();
+    if(eol==std::string::npos)
+        eol=next;
+    else
+        next=eol+1;
+    while(eol>pos && content[eol-1]=='\r') eol--;
+    line.assign(content,pos,eol-pos);
+    pos=next;
+    return true;
+}
+/**
  * \fn loadSrt
  * @param file
  * @param lines
@@ -107,44 +148,30 @@ static bool updateSrtTiming(ListOfSubtitleLines &lines)
  */
 bool loadSrt(const char *file,ListOfSubtitleLines &lines)
 {
-    FILE *fd=ADM_fopen(file,"rt");
-    if(!fd)
-    {
-        ADM_warning("Cannot open subtitle %s\n,file");
+    std::string content;
+    if(!readWholeFile(file,content))
         return false;
-    }
-    char buffer[1024];
+
     SRT_STATE state=STATE_LINENO;
     subtitleTextEntry entry;
-    while(1)
+    std::string line;
+    size_t pos=0;
+    while(nextLine(content,pos,line))
     {
-        if(!fgets(buffer,1023,fd)) 
-        {
-            if(entry.texts.size())
-                lines.push_back(entry);
-            break;
-        }
-        int length=strlen(buffer);
-        // remove trailing CR/LF
-        char *p=buffer+length-1;
-        while((*p=='\n' || *p=='\r')&& (p>buffer)) p--;
-        p[1]=0;
-        length=strlen(buffer);
-        // printf("%d\n",state);
         switch(state)
         {
             case STATE_LINENO: 
-                        if(!length) continue;
+                        if(line.empty()) continue;
                         state=STATE_TIMING;
                         break;
             case STATE_TIMING:
-                        if(length<2) 
+                        if(line.empty())
                         { 
                             ADM_warning("Inconsistent file\n");
                             break;
                         }
                         uint64_t start,end;
-                        if(!splitSrtTiming(buffer,start,end))
+                        if(!splitSrtTiming(line.c_str(),start,end))
                         {
                              ADM_warning("Inconsistent timing line\n");
                              break;
@@ -155,20 +182,21 @@ bool loadSrt(const char *file,ListOfSubtitleLines &lines)
                         state=STATE_DATA;
                         break;
             case STATE_DATA:
-                        if(length<2)
+                        if(line.empty())
                         {
                             lines.push_back(entry);
                             entry.texts.clear();
                             state=STATE_LINENO;
                             break;
                         }
-                        entry.texts.push_back(std::string(buffer));
+                        entry.texts.push_back(line);
                         break;
             case STATE_IDLE: break;                        
         }
     }
-    fclose(fd);
-    ADM_info("%d entries loaded\n",lines.size());
+    if(entry.texts.size())
+        lines.push_back(entry);
+    ADM_info("%d entries loaded\n",(int)lines.size());
     //updateSrtTiming(lines);
     return true;
 }
