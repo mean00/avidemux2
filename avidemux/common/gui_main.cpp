@@ -85,6 +85,7 @@ extern uint8_t DIA_Preferences(void);
 extern uint8_t DIA_builtin(void);
 extern uint8_t DIA_pluginsInfo(void);
 extern void DIA_ScriptShortcutConfig(void);
+extern bool DIA_textTracks(void);
 
 static void ReSync(void);
 static void A_RunScript(const char *a);
@@ -481,6 +482,9 @@ void HandleAction(Action action)
         break;
     case ACT_AUDIO_SELECT_TRACK:
         A_audioTrack();
+        break;
+    case ACT_TEXT_SELECT_TRACKS:
+        DIA_textTracks();
         break;
 
     case ACT_OPEN_VIDEO:

@@ -1173,6 +1173,9 @@ bool MainWindow::buildMyMenu(void)
     connect(ui.menuAudio, SIGNAL(triggered(QAction *)), this, SLOT(searchAudioMenu(QAction *)));
     buildMenu(ui.menuAudio, &myMenuAudio[0], myMenuAudio.size());
 
+    connect(ui.menuText, SIGNAL(triggered(QAction *)), this, SLOT(searchTextMenu(QAction *)));
+    buildMenu(ui.menuText, &myMenuText[0], myMenuText.size());
+
     connect(ui.menuHelp, SIGNAL(triggered(QAction *)), this, SLOT(searchHelpMenu(QAction *)));
     buildMenu(ui.menuHelp, &myMenuHelp[0], myMenuHelp.size());
 
@@ -1268,6 +1271,7 @@ void MainWindow::buildActionLists(void)
     }
 
     PUSH_FULL_MENU_LOADED(menuAudio, 2)
+    PUSH_FULL_MENU_LOADED(menuText, 0)
     PUSH_FULL_MENU_LOADED(menuAuto, 0)
     PUSH_FULL_MENU_LOADED(menuGo, 0)
 
@@ -1292,6 +1296,7 @@ void MainWindow::buildActionLists(void)
     PUSH_FULL_MENU_PLAYBACK(menuEdit, 0)
     PUSH_FULL_MENU_PLAYBACK(menuVideo, 0)
     PUSH_FULL_MENU_PLAYBACK(menuAudio, 0)
+    PUSH_FULL_MENU_PLAYBACK(menuText, 0)
     PUSH_FULL_MENU_PLAYBACK(menuAuto, 0)
     PUSH_FULL_MENU_PLAYBACK(menuHelp, 0)
     PUSH_FULL_MENU_PLAYBACK(toolBar, 0)
@@ -1954,6 +1959,7 @@ void MainWindow::setDefaultThemeSlot(bool b)
     ui.menuThemes->setPalette(x);                                                                                      \
     ui.menuVideo->setPalette(x);                                                                                       \
     ui.menuAudio->setPalette(x);                                                                                       \
+    ui.menuText->setPalette(x);                                                                                        \
     ui.menuAuto->setPalette(x);                                                                                        \
     ui.menuTools->setPalette(x);                                                                                       \
     ui.menuGo->setPalette(x);                                                                                          \
@@ -2180,6 +2186,7 @@ MKMENU(Tool)
 MKMENU(Go)
 // MKMENU(Custom)
 MKMENU(Audio)
+MKMENU(Text)
 MKMENU(Video)
 MKMENU(Help)
 

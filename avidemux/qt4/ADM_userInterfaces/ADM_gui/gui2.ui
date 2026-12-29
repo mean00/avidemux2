@@ -169,6 +169,11 @@
      <string>&amp;Audio</string>
     </property>
    </widget>
+   <widget class="QMenu" name="menuText">
+    <property name="title">
+     <string>Te&amp;xt</string>
+    </property>
+   </widget>
    <widget class="QMenu" name="menuFile">
     <property name="title">
      <string>&amp;File</string>
@@ -185,6 +190,7 @@
    <addaction name="menuView"/>
    <addaction name="menuVideo"/>
    <addaction name="menuAudio"/>
+   <addaction name="menuText"/>
    <addaction name="menuAuto"/>
    <addaction name="menuTools"/>
    <addaction name="menuGo"/>

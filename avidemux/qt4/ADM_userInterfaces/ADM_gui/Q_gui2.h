@@ -262,6 +262,7 @@ private slots:
     void searchEditMenu(QAction * action);
     void searchVideoMenu(QAction * action);
     void searchAudioMenu(QAction * action);
+    void searchTextMenu(QAction * action);
     void searchHelpMenu(QAction * action);
     void searchToolMenu(QAction * action);
     void searchViewMenu(QAction * action);

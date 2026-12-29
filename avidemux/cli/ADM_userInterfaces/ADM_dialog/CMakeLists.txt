@@ -8,6 +8,7 @@ SET(${ADM_LIB}_SRCS
         DIA_none.cpp
         DIA_working.cpp
         DIA_audioTracks.cpp
+        DIA_text.cpp
 #OCR_none.cpp
 )
 
