@@ -119,6 +119,7 @@ std::vector<MenuEntry> myMenuAudio(_myMenuAudio, _myMenuAudio + sizeof(_myMenuAu
 
 static const MenuEntry _myMenuText[] = {
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Select Tracks"), NULL, ACT_TEXT_SELECT_TRACKS, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Edit Track"), NULL, ACT_TEXT_EDIT_TRACK, NULL, NULL, 0},
 };
 
 std::vector<MenuEntry> myMenuText(_myMenuText, _myMenuText + sizeof(_myMenuText) / sizeof(_myMenuText[0]));

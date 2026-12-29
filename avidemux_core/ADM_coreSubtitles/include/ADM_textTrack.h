@@ -16,6 +16,7 @@
 #include <vector>
 #include <stdint.h>
 #include "ADM_coreSubtitles_export.h"
+#include "ADM_default.h"
 #include "ADM_language.h"
 
 /**
@@ -86,6 +87,10 @@ class ADM_CORESUBTITLES6_EXPORT ADM_textTrack
     void shift(int64_t us);
 };
 
+/// Add a chapter, the one it is part of is split. Return false if there is one already at that time.
+/// Without stop, it lasts until the next one. With stop, a chapter which goes on after that is not split.
+ADM_CORESUBTITLES6_EXPORT bool ADM_addChapter(ADM_textTrack &track, uint64_t start, uint64_t duration, uint32_t order,
+                                              const std::string &title, uint64_t stop = ADM_NO_PTS);
 /// Name of the kind, for display and log
 ADM_CORESUBTITLES6_EXPORT const char *ADM_textKindToString(ADM_textKind kind);
 /// Printable form of binary payloads

@@ -186,4 +186,44 @@ bool ADM_unprojectTime(const ListOfTextSegments &segments, uint32_t reference, u
     }
     return false;
 }
+/**
+    \fn isUsed
+    \brief Return true if some of that part of the source file is anywhere in the edited video
+*/
+static bool isUsed(const ListOfTextSegments &segments, uint32_t reference, uint64_t start, uint64_t stop)
+{
+    for (size_t i = 0; i < segments.size(); i++)
+    {
+        const ADM_textSegment &seg = segments[i];
+        if (seg.reference == reference && std::max(start, seg.refStart) < std::min(stop, seg.refStart + seg.duration))
+            return true;
+    }
+    return false;
+}
+/**
+    \fn ADM_unprojectRange
+*/
+bool ADM_unprojectRange(const ListOfTextSegments &segments, uint64_t start, uint64_t &stop, int64_t shiftUs,
+                        uint32_t *reference, uint64_t *refStart, uint64_t *refStop)
+{
+    size_t s = 0;
+    while (s < segments.size() && start >= segments[s].start + segments[s].duration)
+        s++;
+    if (s == segments.size() || stop <= start)
+        return false;
+    const uint32_t ref = segments[s].reference;
+    *reference = ref;
+    *refStop = ADM_NO_PTS;
+    if (!ADM_unprojectTime(segments, ref, start, false, shiftUs, refStart))
+        return false;
+    if (stop == ADM_NO_PTS)
+        return true;
+    // It cannot go on where another file begins or where we jump back
+    while (s + 1 < segments.size() && segments[s + 1].start < stop && segments[s + 1].reference == ref &&
+           segments[s + 1].refStart >= segments[s].refStart + segments[s].duration &&
+           !isUsed(segments, ref, segments[s].refStart + segments[s].duration, segments[s + 1].refStart))
+        s++;
+    stop = std::min(stop, segments[s].start + segments[s].duration);
+    return ADM_unprojectTime(segments, ref, stop, true, shiftUs, refStop);
+}
 // EOF

@@ -12,8 +12,8 @@
  *                                                                         *
  ***************************************************************************/
 #include <QDialogButtonBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
-#include <QLabel>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -33,7 +33,7 @@ textTracksDialog::textTracksDialog(QWidget *parent) : QDialog(parent)
     QVBoxLayout *layout = new QVBoxLayout(this);
 
     const int nb = (int)video_body->getNbTextTracks();
-    table = new QTableWidget(nb, colCount, this);
+    table = new QTableWidget(0, colCount, this);
     QStringList header;
     header << QT_TRANSLATE_NOOP("qtexttracks", "Save") << QT_TRANSLATE_NOOP("qtexttracks", "Format")
            << QT_TRANSLATE_NOOP("qtexttracks", "Entries") << QT_TRANSLATE_NOOP("qtexttracks", "Language")
@@ -41,20 +41,44 @@ textTracksDialog::textTracksDialog(QWidget *parent) : QDialog(parent)
            << QT_TRANSLATE_NOOP("qtexttracks", "Forced") << QT_TRANSLATE_NOOP("qtexttracks", "Hearing impaired")
            << QT_TRANSLATE_NOOP("qtexttracks", "Shift (ms)");
     table->setHorizontalHeaderLabels(header);
-    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
     for (int i = 0; i < nb; i++)
-        addRow(i);
+    {
+        ADM_textTrack edited;
+        video_body->getEditedText(i, 0, video_body->getVideoDuration(), 0, edited);
+        addRow(*video_body->getTextTrack(i), (int)edited.spans.size());
+    }
     table->resizeColumnsToContents();
     table->horizontalHeader()->setSectionResizeMode(colTitle, QHeaderView::Stretch);
     layout->addWidget(table);
 
-    if (!nb)
-        layout->addWidget(new QLabel(QT_TRANSLATE_NOOP("qtexttracks", "There are no subtitles or chapters."), this));
+    emptyLabel = new QLabel(QT_TRANSLATE_NOOP("qtexttracks", "There are no subtitles or chapters."), this);
+    emptyLabel->setVisible(!nb);
+    layout->addWidget(emptyLabel);
+
+    QHBoxLayout *actions = new QHBoxLayout();
+    QPushButton *newButton = new QPushButton(QT_TRANSLATE_NOOP("qtexttracks", "New Subtitle Track"), this);
+    newButton->setToolTip(QT_TRANSLATE_NOOP("qtexttracks", "Add an empty track, use Edit Track to fill it"));
+    duplicateButton = new QPushButton(QT_TRANSLATE_NOOP("qtexttracks", "Duplicate Track"), this);
+    duplicateButton->setToolTip(QT_TRANSLATE_NOOP("qtexttracks", "Add a copy of the selected track, e.g. to translate it"));
+    newButton->setAutoDefault(false);
+    duplicateButton->setAutoDefault(false);
+    connect(newButton, SIGNAL(clicked()), this, SLOT(newClicked()));
+    connect(duplicateButton, SIGNAL(clicked()), this, SLOT(duplicateClicked()));
+    connect(table, SIGNAL(currentCellChanged(int, int, int, int)), this, SLOT(updateButtons()));
+    actions->addWidget(newButton);
+    actions->addWidget(duplicateButton);
+    actions->addStretch(1);
+    layout->addLayout(actions);
 
     QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, SIGNAL(accepted()), this, SLOT(accept()));
     connect(buttons, SIGNAL(rejected()), this, SLOT(reject()));
     layout->addWidget(buttons);
+    if (nb)
+        table->setCurrentCell(0, colFormat);
+    updateButtons();
     resize(900, 300);
 }
 /**
@@ -71,7 +95,7 @@ void textTracksDialog::setCheck(int row, int column, bool checked, bool availabl
     QTableWidgetItem *item = new QTableWidgetItem();
     if (available)
     {
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
     }
     else
@@ -90,23 +114,22 @@ bool textTracksDialog::isChecked(int row, int column)
 /**
     \fn addRow
 */
-void textTracksDialog::addRow(int row)
+void textTracksDialog::addRow(const ADM_edTextTrack &track, int nbSpans)
 {
-    const ADM_edTextTrack *track = video_body->getTextTrack(row);
-    const ADM_textTrackInfo &info = track->info;
-    const bool subtitle = !track->isChapters(); // The other properties make no sense for chapters
+    const int row = table->rowCount();
+    table->insertRow(row);
+    const ADM_textTrackInfo &info = track.info;
+    const bool subtitle = !track.isChapters(); // The other properties make no sense for chapters
 
-    setCheck(row, colKeep, track->active);
+    setCheck(row, colKeep, track.active);
 
     QTableWidgetItem *item = new QTableWidgetItem(
         subtitle ? QString(ADM_textKindToString(info.kind)) : QString(QT_TRANSLATE_NOOP("qtexttracks", "Chapters")));
-    item->setFlags(Qt::ItemIsEnabled);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     table->setItem(row, colFormat, item);
 
-    ADM_textTrack edited;
-    video_body->getEditedText(row, 0, video_body->getVideoDuration(), 0, edited);
-    item = new QTableWidgetItem(QString::number(edited.spans.size()));
-    item->setFlags(Qt::ItemIsEnabled);
+    item = new QTableWidgetItem(QString::number(nbSpans));
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     item->setToolTip(QT_TRANSLATE_NOOP("qtexttracks", "What is left after editing"));
     table->setItem(row, colSpans, item);
 
@@ -138,8 +161,66 @@ void textTracksDialog::addRow(int row)
     QSpinBox *spin = new QSpinBox(table);
     spin->setRange(-24 * 3600 * 1000, 24 * 3600 * 1000);
     spin->setSingleStep(100);
-    spin->setValue(track->shiftMs);
+    spin->setValue(track.shiftMs);
     table->setCellWidget(row, colShift, spin);
+}
+/**
+    \fn addNew
+*/
+void textTracksDialog::addNew(const ADM_edTextTrack &track, int nbSpans, int copyOf)
+{
+    addedTrack t;
+    t.row = table->rowCount();
+    t.copyOf = copyOf;
+    added.push_back(t);
+    addRow(track, nbSpans);
+    emptyLabel->hide();
+    table->setCurrentCell(t.row, colFormat);
+    table->scrollToBottom();
+}
+/**
+    \fn newClicked
+*/
+void textTracksDialog::newClicked(void)
+{
+    addNew(ADM_edTextTrack(), 0, -1);
+}
+/**
+    \fn duplicateClicked
+    \brief Use what the dialog shows, it may not be stored yet
+*/
+void textTracksDialog::duplicateClicked(void)
+{
+    const int row = table->currentRow();
+    const QComboBox *combo = qobject_cast<QComboBox *>(table->cellWidget(row, colLanguage));
+    if (!combo)
+        return;
+    ADM_edTextTrack copy;
+    // Only the format is taken from the track itself, a row added before has the one of its source
+    int source = row;
+    for (size_t i = added.size(); i > 0; i--)
+    {
+        if (added[i - 1].row == source && added[i - 1].copyOf >= 0)
+            source = added[i - 1].copyOf;
+    }
+    if (source < (int)video_body->getNbTextTracks())
+        copy.info.kind = video_body->getTextTrack(source)->info.kind;
+    copy.info.title = table->item(row, colTitle)->text().toUtf8().constData();
+    copy.info.isForced = isChecked(row, colForced);
+    copy.info.isHearingImpaired = isChecked(row, colHearing);
+    copy.shiftMs = qobject_cast<QSpinBox *>(table->cellWidget(row, colShift))->value();
+    addNew(copy, table->item(row, colSpans)->text().toInt(), row);
+    QComboBox *mine = qobject_cast<QComboBox *>(table->cellWidget(table->rowCount() - 1, colLanguage));
+    mine->setCurrentIndex(combo->currentIndex());
+    mine->setProperty("initial", combo->property("initial"));
+}
+/**
+    \fn updateButtons
+*/
+void textTracksDialog::updateButtons(void)
+{
+    // There is only one track for chapters
+    duplicateButton->setEnabled(table->currentRow() >= 0 && table->cellWidget(table->currentRow(), colLanguage));
 }
 /**
     \fn apply
@@ -147,6 +228,13 @@ void textTracksDialog::addRow(int row)
 void textTracksDialog::apply(void)
 {
     const int nb = table->rowCount();
+    // The copies must have the properties their source has now, see "initial"
+    for (size_t i = 0; i < added.size(); i++)
+    {
+        const int index =
+            added[i].copyOf < 0 ? video_body->textNewTrack() : video_body->textDuplicateTrack(added[i].copyOf);
+        ADM_assert(index == added[i].row);
+    }
     video_body->textClearTracks();
     for (int i = 0; i < nb; i++)
     {

@@ -17,7 +17,12 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QLabel>
+#include <QPushButton>
 #include <QTableWidget>
+#include <vector>
+
+#include "ADM_edTextTrack.h"
 
 /**
     \class textTracksDialog
@@ -31,6 +36,11 @@ class textTracksDialog : public QDialog
     ~textTracksDialog();
     /// Store the settings
     void apply(void);
+
+  protected slots:
+    void newClicked(void);
+    void duplicateClicked(void);
+    void updateButtons(void);
 
   protected:
     enum Columns
@@ -46,9 +56,20 @@ class textTracksDialog : public QDialog
         colShift,
         colCount
     };
+    /// Tracks added by the user are only created by apply()
+    class addedTrack
+    {
+      public:
+        int row;
+        int copyOf; ///< row, -1 for an empty track
+    };
+    std::vector<addedTrack> added;
     QTableWidget *table;
+    QLabel *emptyLabel;
+    QPushButton *duplicateButton;
 
-    void addRow(int row);
+    void addRow(const ADM_edTextTrack &track, int nbSpans);
+    void addNew(const ADM_edTextTrack &track, int nbSpans, int copyOf);
     void setCheck(int row, int column, bool checked, bool available = true);
     bool isChecked(int row, int column);
 };

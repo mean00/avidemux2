@@ -27,6 +27,9 @@ SET(headers
         Q_processing.h
         Q_scriptShortcutConfig.h
         Q_textTracks.h
+        Q_textModel.h
+        Q_textEditor.h
+        Q_textTime.h
 )
 
 ADM_QT_WRAP_UI(${ADM_LIB}_headers ${uiFiles})
@@ -49,6 +52,9 @@ TARGET_SOURCES(${ADM_LIB} PRIVATE
         Q_encoding.cpp
         Q_audioTracks.cpp
         Q_textTracks.cpp
+        Q_textModel.cpp
+        Q_textEditor.cpp
+        Q_textTime.cpp
 )
 
 STRING(TIMESTAMP CURRENT_YEAR "%Y")

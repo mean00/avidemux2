@@ -954,6 +954,44 @@ bool GUI_lastFrameBeforePts(uint64_t pts)
 }
 
 /**
+    \fn GUI_GoToTextTime
+    \brief Go to the first frame which has the text starting at that time. There is seldom a frame at exactly
+           that time, contrary to what GUI_GoToTime needs.
+*/
+void GUI_GoToTextTime(uint64_t time)
+{
+    if (!GUI_lastFrameBeforePts(time)) // there is nothing before
+    {
+        video_body->rewind();
+        admPreview::samePicture();
+        GUI_setCurrentFrameAndTime();
+    }
+    if (admPreview::getCurrentPts() < time && admPreview::nextPicture())
+        GUI_setCurrentFrameAndTime();
+}
+/**
+    \fn GUI_getMarkedRange
+    \brief What is between the markers. If they are not set, start at the current frame.
+    @param stop ADM_NO_PTS if marker B is not set
+*/
+void GUI_getMarkedRange(uint64_t &start, uint64_t &stop)
+{
+    start = video_body->getMarkerAPts();
+    stop = video_body->getMarkerBPts();
+    if (start > stop)
+        std::swap(start, stop);
+    const bool endIsSet = stop < video_body->getVideoDuration();
+    if (start == stop || (!start && !endIsSet))
+    {
+        start = video_body->getCurrentFramePts();
+        stop = ADM_NO_PTS;
+    }
+    else if (!endIsSet)
+    {
+        stop = ADM_NO_PTS;
+    }
+}
+/**
  * \fn A_timedError
  * \brief display error unless the last error is too recent
  * @param s

@@ -493,4 +493,144 @@ bool ADM_mergeAssStyles(std::string &header, const std::string &other)
     header.insert(mine.insertAt, add);
     return true;
 }
+/**
+    \fn assTextOffset
+    \brief Text is the last of 8 fields and may contain commas
+*/
+static size_t assTextOffset(const std::string &payload)
+{
+    size_t pos = 0;
+    for (int i = 0; i < 7; i++)
+    {
+        pos = payload.find(',', pos);
+        if (pos == std::string::npos)
+            return pos;
+        pos++;
+    }
+    return pos;
+}
+/**
+    \fn firstAssStyle
+*/
+static std::string firstAssStyle(const std::string &header)
+{
+    size_t pos = 0;
+    while (pos < header.size())
+    {
+        size_t eol = header.find('\n', pos);
+        if (eol == std::string::npos)
+            eol = header.size();
+        if (!header.compare(pos, 6, "Style:"))
+        {
+            size_t start = header.find_first_not_of(" \t", pos + 6);
+            size_t comma = header.find(',', pos);
+            if (start < comma && comma < eol)
+                return header.substr(start, comma - start);
+        }
+        pos = eol + 1;
+    }
+    return "Default";
+}
+/**
+    \fn srtInfo
+*/
+static ADM_textTrackInfo srtInfo(void)
+{
+    ADM_textTrackInfo info;
+    info.kind = ADM_TEXT_SRT;
+    return info;
+}
+/**
+    \fn ADM_textGetMarkup
+*/
+std::string ADM_textGetMarkup(const ADM_textTrackInfo &info, const std::string &payload)
+{
+    std::string out;
+    switch (info.kind)
+    {
+    case ADM_TEXT_ASS: {
+        const size_t pos = assTextOffset(payload);
+        if (pos == std::string::npos)
+            break;
+        for (size_t i = pos; i < payload.size(); i++)
+        {
+            if (payload[i] == '\\' && i + 1 < payload.size() && payload[i + 1] == 'N')
+            {
+                out += '\n';
+                i++;
+            }
+            else
+            {
+                out += payload[i];
+            }
+        }
+        break;
+    }
+    case ADM_TEXT_WEBVTT: {
+        size_t pos = payload.find('\n');
+        if (pos != std::string::npos)
+            pos = payload.find('\n', pos + 1);
+        if (pos != std::string::npos)
+            out = payload.substr(pos + 1);
+        break;
+    }
+    case ADM_TEXT_TX3G: {
+        ADM_styledText text;
+        if (ADM_textParser(info).parse(payload, text))
+            out = ADM_textWriter(srtInfo()).write(text);
+        break;
+    }
+    default:
+        out = payload;
+        break;
+    }
+    // Some files use \r\n
+    out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
+    return out;
+}
+/**
+    \fn ADM_textSetMarkup
+*/
+std::string ADM_textSetMarkup(const ADM_textTrackInfo &info, const std::string &payload, const std::string &markup)
+{
+    switch (info.kind)
+    {
+    case ADM_TEXT_ASS: {
+        const size_t pos = assTextOffset(payload);
+        std::string out =
+            pos == std::string::npos ? "0," + firstAssStyle(info.codecHeader) + ",,0,0,0,," : payload.substr(0, pos);
+        for (size_t i = 0; i < markup.size(); i++)
+        {
+            if (markup[i] == '\n')
+                out += "\\N";
+            else
+                out += markup[i];
+        }
+        return out;
+    }
+    case ADM_TEXT_WEBVTT: {
+        // An empty line would be the end of the cue
+        std::string text = markup;
+        size_t pos;
+        while ((pos = text.find("\n\n")) != std::string::npos)
+            text.erase(pos, 1);
+        pos = payload.find('\n');
+        if (pos != std::string::npos)
+            pos = payload.find('\n', pos + 1);
+        return (pos == std::string::npos ? std::string("\n\n") : payload.substr(0, pos + 1)) + text;
+    }
+    case ADM_TEXT_TX3G: {
+        ADM_styledText text;
+        ADM_textParser(srtInfo()).parse(markup, text);
+        return ADM_textWriter(info).write(text);
+    }
+    case ADM_TEXT_CHAPTERS: {
+        std::string title = markup;
+        std::replace(title.begin(), title.end(), '\n', ' ');
+        return title;
+    }
+    default:
+        return markup;
+    }
+}
 // EOF

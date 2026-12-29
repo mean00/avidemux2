@@ -134,5 +134,10 @@ ADM_CORESUBTITLES6_EXPORT bool ADM_convertTextTrack(ADM_textTrack &track, ADM_te
                                                     const std::string *header = NULL);
 /// Tx3g samples cannot overlap, split the spans so that everything visible at a given time is in one sample
 ADM_CORESUBTITLES6_EXPORT void ADM_flattenTx3g(ADM_textTrack &track);
+/// The part of a payload the user can edit, line breaks are always \n. Tx3g is shown with srt tags.
+ADM_CORESUBTITLES6_EXPORT std::string ADM_textGetMarkup(const ADM_textTrackInfo &info, const std::string &payload);
+/// Change that part and keep the rest, use an empty payload to create a new one
+ADM_CORESUBTITLES6_EXPORT std::string ADM_textSetMarkup(const ADM_textTrackInfo &info, const std::string &payload,
+                                                        const std::string &markup);
 /// Add the styles of other missing in header, return false if they are not compatible
 ADM_CORESUBTITLES6_EXPORT bool ADM_mergeAssStyles(std::string &header, const std::string &other);

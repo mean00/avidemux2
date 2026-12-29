@@ -160,4 +160,48 @@ bool ADM_textFromHex(const std::string &in, std::string &out)
     out = result;
     return true;
 }
+/**
+    \fn ADM_addChapter
+    @param duration duration of the file
+*/
+bool ADM_addChapter(ADM_textTrack &track, uint64_t start, uint64_t duration, uint32_t order, const std::string &title,
+                    uint64_t stop)
+{
+    const uint64_t wanted = stop;
+    if (wanted != ADM_NO_PTS && wanted <= start)
+        return false;
+    stop = duration;
+    ADM_textSpan *parent = NULL;
+    for (size_t i = 0; i < track.spans.size(); i++)
+    {
+        ADM_textSpan &span = track.spans[i];
+        if (span.start == start)
+            return false;
+        if (span.start > start)
+        {
+            if (span.start < stop || stop <= start)
+                stop = span.start;
+            break;
+        }
+        if (span.stop > start)
+            parent = &span;
+    }
+    if (parent && (wanted == ADM_NO_PTS || parent->stop <= wanted))
+    {
+        stop = parent->stop;
+        parent->stop = start;
+    }
+    if (wanted != ADM_NO_PTS)
+        stop = wanted;
+    if (stop <= start) // beyond the end
+        stop = start + 1000 * 1000;
+    ADM_textSpan chapter;
+    chapter.start = start;
+    chapter.stop = stop;
+    chapter.order = order;
+    chapter.payload = title;
+    track.spans.push_back(chapter);
+    track.sort();
+    return true;
+}
 // EOF

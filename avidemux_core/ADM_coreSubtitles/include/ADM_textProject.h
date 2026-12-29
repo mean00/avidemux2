@@ -76,3 +76,13 @@ ADM_CORESUBTITLES6_EXPORT void ADM_clipProjectedText(ListOfProjectedSpans &spans
 */
 ADM_CORESUBTITLES6_EXPORT bool ADM_unprojectTime(const ListOfTextSegments &segments, uint32_t reference, uint64_t time,
                                                  bool isStop, int64_t shiftUs, uint64_t *refTime);
+/**
+    \fn ADM_unprojectRange
+    \brief Convert an interval in the edited video to the source file it starts in
+    @param stop updated if the video does not continue in that file, may be ADM_NO_PTS
+    @param refStop ADM_NO_PTS if stop is
+    @return false if there is nothing at that time
+*/
+ADM_CORESUBTITLES6_EXPORT bool ADM_unprojectRange(const ListOfTextSegments &segments, uint64_t start, uint64_t &stop,
+                                                  int64_t shiftUs, uint32_t *reference, uint64_t *refStart,
+                                                  uint64_t *refStop);

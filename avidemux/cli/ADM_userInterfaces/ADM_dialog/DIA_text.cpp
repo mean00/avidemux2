@@ -20,4 +20,11 @@ bool DIA_textTracks(void)
 {
     return false;
 }
+/**
+    \fn DIA_textEditor
+*/
+bool DIA_textEditor(void)
+{
+    return false;
+}
 // EOF
