@@ -184,6 +184,13 @@ bool MKVCLASS::open(const char *file, ADM_videoStream *s, uint32_t nbAudioTrack,
         return false;
     }
 
+    /* Subtitles and chapters */
+    if(initText()==false)
+    {
+        ADM_warning("[" MUXTYPE "] Failed to init text.\n");
+        return false;
+    }
+
     int er = avio_open(&(oc->pb), file, AVIO_FLAG_WRITE);
 
     if (er)

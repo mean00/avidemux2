@@ -45,6 +45,7 @@
  #include "ADM_segment.h"
  #include <BVector.h>
  #include "ADM_edAudioTrack.h"
+ #include "ADM_textProject.h"
 
  #include "audiofilter_internal.h"
  #include "audiofilter_conf.h"
@@ -188,6 +189,7 @@ protected:
 //****************************** Text ***********************************
                     ListOfEdTextTracks  textTrackPool;
                     void        addTextTracks(uint32_t ref);
+                    void        getTextSegments(ListOfTextSegments &segments);
 //****************************** /Text **********************************
                     uint8_t     getMagic(const char *name,uint32_t *magic);
                     bool        rederiveFrameType(vidHeader *demuxer);
@@ -406,6 +408,7 @@ public:
         // text
         uint32_t    getNbTextTracks(void);
         const ADM_edTextTrack *getTextTrack(uint32_t index);
+        bool        getEditedText(uint32_t index, uint64_t from, uint64_t to, uint64_t origin, ADM_textTrack &out);
         bool        textClearTracks(void);
         bool        textAddTrack(uint32_t index);
         bool        textSetLanguage(uint32_t index, const std::string &language);

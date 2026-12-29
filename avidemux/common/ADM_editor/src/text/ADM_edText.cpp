@@ -16,6 +16,7 @@
 #include "ADM_edit.hxx"
 #include "ADM_iso639.h"
 #include "ADM_textConvert.h"
+#include "prefs.h"
 
 /**
     \fn sameLanguage
@@ -91,6 +92,8 @@ void ADM_Composer::addTextTracks(uint32_t ref)
             // First file or chapters while there were none before
             ADM_edTextTrack entry;
             entry.info = entry.original = track->info;
+            if (!prefs->get(FEATURES_KEEP_TEXT_TRACKS, &entry.active))
+                entry.active = true;
             target[i] = (int)textTrackPool.size();
             textTrackPool.push_back(entry);
         }
@@ -129,6 +132,55 @@ uint32_t ADM_Composer::getNbTextTracks(void)
 const ADM_edTextTrack *ADM_Composer::getTextTrack(uint32_t index)
 {
     return index < textTrackPool.size() ? &textTrackPool[index] : NULL;
+}
+/**
+    \fn getTextSegments
+    \brief Get the segments in the form needed to compute the times of text
+*/
+void ADM_Composer::getTextSegments(ListOfTextSegments &segments)
+{
+    segments.clear();
+    const int nb = _segments.getNbSegments();
+    for (int i = 0; i < nb; i++)
+    {
+        const _SEGMENT *seg = _segments.getSegment(i);
+        ADM_textSegment s;
+        s.reference = seg->_reference;
+        s.refStart = seg->_refStartTimeUs;
+        s.start = seg->_startTimeUs;
+        s.duration = seg->_durationUs;
+        segments.push_back(s);
+    }
+}
+/**
+    \fn getEditedText
+*/
+bool ADM_Composer::getEditedText(uint32_t index, uint64_t from, uint64_t to, uint64_t origin, ADM_textTrack &out)
+{
+    out.spans.clear();
+    if (index >= textTrackPool.size())
+        return false;
+    const ADM_edTextTrack &entry = textTrackPool[index];
+    out.info = entry.info;
+
+    ListOfTextSegments segments;
+    ListOfProjectedSpans projected;
+    getTextSegments(segments);
+    const int nbVideos = _segments.getNbRefVideos();
+    for (int i = 0; i < nbVideos; i++)
+    {
+        const std::vector<TextTrackRef> &tracks = _segments.getRefVideo(i)->textTracks;
+        if (index < tracks.size() && tracks[index])
+            ADM_projectText(*tracks[index], i, segments, entry.shiftMs * 1000LL, projected);
+    }
+    ADM_sortProjectedText(projected);
+    ADM_clipProjectedText(projected, entry.isChapters(), from, to, origin);
+    for (size_t i = 0; i < projected.size(); i++)
+    {
+        const ADM_projectedSpan &p = projected[i];
+        out.add(p.start, p.stop, _segments.getRefVideo(p.reference)->textTracks[index]->spans[p.index].payload);
+    }
+    return true;
 }
 /**
     \fn textClearTracks

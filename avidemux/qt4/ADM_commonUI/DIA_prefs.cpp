@@ -96,6 +96,7 @@ uint8_t DIA_Preferences(void)
     char *alsaDevice = NULL;
 
     bool lastReadDirAsTarget = false;
+    bool keepTextTracks = true;
     bool multiPassStatsAutoDelete = false;
     bool altKeyboardShortcuts = false;
     bool swapUpDown = false;
@@ -361,6 +362,7 @@ uint8_t DIA_Preferences(void)
 
     // Make users happy who prefer the output dir to be the same as the input dir
     prefs->get(FEATURES_USE_LAST_READ_DIR_AS_TARGET, &lastReadDirAsTarget);
+    prefs->get(FEATURES_KEEP_TEXT_TRACKS, &keepTextTracks);
 
     // Get the default state of the checkbox in the encoding dialog to auto-delete stats files
     prefs->get(DEFAULT_DELETE_FIRST_PASS_LOG_FILES, &multiPassStatsAutoDelete);
@@ -518,6 +520,7 @@ uint8_t DIA_Preferences(void)
     framePriority.swallow(&encodePriorityNixText);
 #endif
 
+    diaElemToggle keepText(&keepTextTracks, QT_TRANSLATE_NOOP("adm", "_Keep subtitles and chapters of loaded files"));
     diaElemToggle useLastReadAsTarget(
         &lastReadDirAsTarget, QT_TRANSLATE_NOOP("adm", "_Default to the directory of the last read file for saving"));
     diaElemToggle firstPassLogFilesAutoDelete(&multiPassStatsAutoDelete,
@@ -736,7 +739,7 @@ uint8_t DIA_Preferences(void)
     diaElemTabs tabImport(QT_TRANSLATE_NOOP("adm", "Import"), NB_ELEM(diaImport), diaImport);
 
     /* Output */
-    diaElem *diaOutput[] = {&allowAnyMpeg, &useLastReadAsTarget, &firstPassLogFilesAutoDelete};
+    diaElem *diaOutput[] = {&allowAnyMpeg, &keepText, &useLastReadAsTarget, &firstPassLogFilesAutoDelete};
     diaElemTabs tabOutput(QT_TRANSLATE_NOOP("adm", "Output"), NB_ELEM(diaOutput), diaOutput);
 
     /* Audio */
@@ -1119,6 +1122,7 @@ uint8_t DIA_Preferences(void)
         prefs->set(FEATURES_THREADING_LAVC, lavcThreads);
         // Make users happy who prefer the output dir to be the same as the input dir
         prefs->set(FEATURES_USE_LAST_READ_DIR_AS_TARGET, lastReadDirAsTarget);
+        prefs->set(FEATURES_KEEP_TEXT_TRACKS, keepTextTracks);
         // Store the default state of the encoding dialog checkbox to auto-delete first pass stats
         prefs->set(DEFAULT_DELETE_FIRST_PASS_LOG_FILES, multiPassStatsAutoDelete);
         // Enable alternate keyboard shortcuts

@@ -13,6 +13,7 @@
 #include "DIA_coreToolkit.h"
 #include "DIA_encoding.h"
 #include "ADM_bitstream.h"
+#include "ADM_textTrack.h"
 
 /**
     \class ADM_videoStream
@@ -74,6 +75,7 @@ protected:
                 ADM_videoStream *vStream;       // Internal copy of the parameters
                 ADM_audioStream  **aStreams;
                 uint32_t         nbAStreams;
+                std::vector<ADM_textTrack> textTracks; // Subtitles and chapters, timed like the output
 
 
                 uint64_t videoIncrement; // Used/set by initUI
@@ -86,6 +88,10 @@ public:
         virtual           ~ADM_muxer() {closeUI();}
         virtual bool      open(const char *filename,   ADM_videoStream *videoStream,
                                 uint32_t nbAudioTrack, ADM_audioStream **audioStreams)=0;
+
+                          /// To be called before open(), only with the kinds supported by the muxer
+                void      setTextTracks(const std::vector<ADM_textTrack> &tracks) {textTracks=tracks;}
+        virtual  bool     supportsTextKind(ADM_textKind kind) {return false;}
 
         virtual  bool     save(void)=0;
         virtual  bool     close(void)=0; 

@@ -133,6 +133,8 @@ public:
     /* Text related, i.e. subtitles and chapters */
     virtual uint32_t getNbTextTracks(void) = 0; /// all known tracks, active or not
     virtual const ADM_edTextTrack *getTextTrack(uint32_t index) = 0;
+    /// Get the text as it is after editing. Times are limited to from..to and relative to origin
+    virtual bool getEditedText(uint32_t index, uint64_t from, uint64_t to, uint64_t origin, ADM_textTrack &out) = 0;
     virtual bool textClearTracks(void) = 0; /// disable all tracks
     virtual bool textAddTrack(uint32_t index) = 0; /// enable a track
     virtual bool textSetLanguage(uint32_t index, const std::string &language) = 0;
