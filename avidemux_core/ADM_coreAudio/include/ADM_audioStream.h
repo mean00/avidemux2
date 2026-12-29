@@ -19,10 +19,10 @@
 #include "ADM_coreAudio6_export.h"
 #include "ADM_assert.h"
 #include "ADM_baseAudioStream.h"
+#include "ADM_language.h"
 #include "string"
 
 
-#define ADM_UNKNOWN_LANGUAGE std::string("und")
 #define AAC_DEFAULT_FRAME_LENGTH 1024
 
 /**
