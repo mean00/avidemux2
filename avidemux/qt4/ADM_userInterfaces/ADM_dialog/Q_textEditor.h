@@ -61,7 +61,8 @@ class textEditorDialog : public QDialog
     Q_OBJECT
 
   public:
-    textEditorDialog(QWidget *parent);
+    /// Select the chapters if asked to, there does not need to be a track yet
+    textEditorDialog(QWidget *parent, bool chapters);
     ~textEditorDialog();
     /// Store all changes
     void apply(void);
@@ -90,7 +91,7 @@ class textEditorDialog : public QDialog
     class track
     {
       public:
-        int index; ///< in the pool
+        int index; ///< in the pool, -1 if it has to be created
         textModel *model;
     };
     std::vector<track> tracks;

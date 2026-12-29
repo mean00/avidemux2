@@ -15,6 +15,7 @@
 #include <QKeyEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -42,7 +43,7 @@ QPushButton *textEditorDialog::newButton(const char *text, const char *slot)
 /**
     \fn textEditorDialog
 */
-textEditorDialog::textEditorDialog(QWidget *parent) : QDialog(parent), model(NULL), hasCurrent(false)
+textEditorDialog::textEditorDialog(QWidget *parent, bool chapters) : QDialog(parent), model(NULL), hasCurrent(false)
 {
     setWindowTitle(QT_TRANSLATE_NOOP("qtexteditor", "Text Editor"));
     current.file = current.order = 0;
@@ -112,8 +113,20 @@ textEditorDialog::textEditorDialog(QWidget *parent) : QDialog(parent), model(NUL
     layout->addWidget(buttons);
 
     const int nb = (int)video_body->getNbTextTracks();
+    int first = -1;
     for (int i = 0; i < nb; i++)
+    {
+        if (chapters && video_body->getTextTrack(i)->isChapters())
+            first = i;
         addTrack(i);
+    }
+    if (chapters && first < 0)
+    {
+        first = nb;
+        addTrack(-1);
+    }
+    if (first >= 0)
+        trackBox->setCurrentIndex(first);
 
     connect(trackBox, SIGNAL(currentIndexChanged(int)), this, SLOT(trackChanged(int)));
     connect(hideInactive, SIGNAL(toggled(bool)), this, SLOT(hideInactiveToggled(bool)));
@@ -138,13 +151,18 @@ textEditorDialog::~textEditorDialog()
 */
 void textEditorDialog::addTrack(int index)
 {
-    const ADM_edTextTrack *entry = video_body->getTextTrack(index);
+    ADM_edTextTrack newChapters;
+    newChapters.info.kind = ADM_TEXT_CHAPTERS;
+    const ADM_edTextTrack *entry = index < 0 ? &newChapters : video_body->getTextTrack(index);
     const uint32_t nbFiles = video_body->getVideoCount();
     std::vector<textModel::sourceFile> files(nbFiles);
     for (uint32_t i = 0; i < nbFiles; i++)
     {
-        files[i].track = video_body->getTextOfFile(index, i);
-        files[i].original = video_body->getOriginalTextOfFile(index, i);
+        if (index >= 0)
+        {
+            files[i].track = video_body->getTextOfFile(index, i);
+            files[i].original = video_body->getOriginalTextOfFile(index, i);
+        }
         files[i].duration = video_body->getRefVideo(i)->_aviheader->getVideoDuration();
     }
     ListOfTextSegments segments;
@@ -503,22 +521,42 @@ void textEditorDialog::apply(void)
         if (!tracks[i].model->isModified())
             continue;
         const std::vector<textModel::sourceFile> &files = tracks[i].model->getFiles();
+        const int index = tracks[i].index < 0 ? video_body->textAddChapterTrack() : tracks[i].index;
         for (size_t k = 0; k < files.size(); k++)
-            video_body->setTextOfFile(tracks[i].index, (uint32_t)k, files[k].track);
+            video_body->setTextOfFile(index, (uint32_t)k, files[k].track);
     }
 }
 /**
     \fn DIA_textEditor
     \brief Return true if the user accepted the changes
 */
-bool DIA_textEditor(void)
+bool DIA_textEditor(bool chapters)
 {
-    textEditorDialog dialog(qtLastRegisteredDialog());
+    textEditorDialog dialog(qtLastRegisteredDialog(), chapters);
     qtRegisterDialog(&dialog);
     const bool ok = dialog.exec() == QDialog::Accepted;
     if (ok)
         dialog.apply();
     qtUnregisterDialog(&dialog);
+    return ok;
+}
+/**
+    \fn DIA_chapterTitle
+    \brief Ask for the title of a new chapter
+    @param range the times, for information
+    @param title the proposed one, replaced by the one the user wants to have
+*/
+bool DIA_chapterTitle(const std::string &range, std::string &title)
+{
+    QInputDialog dialog(qtLastRegisteredDialog());
+    dialog.setWindowTitle(QT_TRANSLATE_NOOP("qtexteditor", "Add Chapter"));
+    dialog.setLabelText(QString::fromUtf8(range.c_str()) + "\n\n" + QT_TRANSLATE_NOOP("qtexteditor", "Title:"));
+    dialog.setTextValue(QString::fromUtf8(title.c_str()));
+    qtRegisterDialog(&dialog);
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    qtUnregisterDialog(&dialog);
+    if (ok)
+        title = dialog.textValue().toUtf8().toStdString();
     return ok;
 }
 // EOF

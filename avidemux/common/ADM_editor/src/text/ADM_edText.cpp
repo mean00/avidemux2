@@ -11,6 +11,8 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
+#include <algorithm>
+
 #include "ADM_cpp.h"
 #include "ADM_default.h"
 #include "ADM_edit.hxx"
@@ -400,6 +402,42 @@ int ADM_Composer::textDuplicateTrack(uint32_t index)
         }
     }
     return (int)copy;
+}
+/**
+    \fn textAddChapter
+    @param start time in the edited video
+    @param stop time in the edited video, ADM_NO_PTS to go on until the next chapter. Updated if the chapter
+           has to end earlier.
+*/
+bool ADM_Composer::textAddChapter(uint64_t start, uint64_t &stop, const std::string &title)
+{
+    int index = -1;
+    for (size_t i = 0; i < textTrackPool.size(); i++)
+    {
+        if (textTrackPool[i].isChapters())
+            index = (int)i;
+    }
+    uint32_t ref;
+    uint64_t sourceStart, sourceStop;
+    ListOfTextSegments segments;
+    getTextSegments(segments);
+    if (!ADM_unprojectRange(segments, start, stop, index >= 0 ? textTrackPool[index].shiftMs * 1000LL : 0, &ref,
+                            &sourceStart, &sourceStop))
+        return false;
+
+    const TextTrackRef current = index >= 0 ? getTextOfFile(index, ref) : TextTrackRef();
+    std::shared_ptr<ADM_textTrack> track(current ? new ADM_textTrack(*current) : new ADM_textTrack);
+    track->info.kind = ADM_TEXT_CHAPTERS;
+    // Never use a number again
+    const TextTrackRef original = index >= 0 ? getOriginalTextOfFile(index, ref) : TextTrackRef();
+    uint32_t order = original ? (uint32_t)original->spans.size() : 0;
+    for (size_t i = 0; i < track->spans.size(); i++)
+        order = std::max(order, track->spans[i].order + 1);
+    const uint64_t duration = _segments.getRefVideo(ref)->_aviheader->getVideoDuration();
+    if (!ADM_addChapter(*track, sourceStart, duration, order, title, sourceStop))
+        return false;
+    addToUndoQueue();
+    return setTextOfFile(textAddChapterTrack(), ref, track);
 }
 /**
     \fn insertSpan

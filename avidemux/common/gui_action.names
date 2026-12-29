@@ -46,6 +46,8 @@ ACT(PrevCutPoint)
 ACT(NextCutPoint)
 ACT(PrevBlackFrame)
 ACT(NextBlackFrame)
+ACT(PrevChapter)
+ACT(NextChapter)
 ACT(Goto)
 ACT(GotoTime)
 ACT(Begin)
@@ -78,6 +80,8 @@ ACT(AUDIO_SELECT_TRACK)
 // Text
 ACT(TEXT_SELECT_TRACKS)
 ACT(TEXT_EDIT_TRACK)
+ACT(TEXT_EDIT_CHAPTERS)
+ACT(TEXT_ADD_CHAPTER)
 // /Text
 
 // Video

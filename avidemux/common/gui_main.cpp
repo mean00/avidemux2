@@ -86,10 +86,13 @@ extern uint8_t DIA_builtin(void);
 extern uint8_t DIA_pluginsInfo(void);
 extern void DIA_ScriptShortcutConfig(void);
 extern bool DIA_textTracks(void);
-extern bool DIA_textEditor(void);
+extern void GUI_getMarkedRange(uint64_t &start, uint64_t &stop);
+extern bool DIA_chapterTitle(const std::string &range, std::string &title);
+extern bool DIA_textEditor(bool chapters);
 
 static void ReSync(void);
 static void A_RunScript(const char *a);
+static void A_addChapter(void);
 void cleanUp(void);
 void updateLoaded(bool resetMarker = true);
 
@@ -488,7 +491,13 @@ void HandleAction(Action action)
         DIA_textTracks();
         break;
     case ACT_TEXT_EDIT_TRACK:
-        DIA_textEditor();
+        DIA_textEditor(false);
+        break;
+    case ACT_TEXT_EDIT_CHAPTERS:
+        DIA_textEditor(true);
+        break;
+    case ACT_TEXT_ADD_CHAPTER:
+        A_addChapter();
         break;
 
     case ACT_OPEN_VIDEO:
@@ -1581,6 +1590,53 @@ int A_setAudioTrack(int track)
 {
     video_body->changeAudioStream(0, track);
     return true;
+}
+/**
+    \fn A_addChapter
+    \brief Add a chapter for what is between the markers. Without markers, start a new one at the current frame.
+*/
+static void A_addChapter(void)
+{
+    const char *dialogTitle = QT_TRANSLATE_NOOP("adm", "Add Chapter");
+    const uint64_t duration = video_body->getVideoDuration();
+    uint64_t start, stop;
+    GUI_getMarkedRange(start, stop);
+
+    ADM_textTrack chapters;
+    const uint32_t nb = video_body->getNbTextTracks();
+    for (uint32_t i = 0; i < nb; i++)
+    {
+        if (video_body->getTextTrack(i)->isChapters())
+            video_body->getEditedText(i, 0, duration, 0, chapters);
+    }
+    for (size_t i = 0; i < chapters.spans.size(); i++)
+    {
+        if (chapters.spans[i].start != start)
+            continue;
+        GUI_Error_HIG(dialogTitle, QT_TRANSLATE_NOOP("adm", "There is already a chapter starting at %s"),
+                      ADM_us2plain(start));
+        return;
+    }
+
+    const std::string from = ADM_us2plain(start);
+    std::string range = std::string(QT_TRANSLATE_NOOP("adm", "Start:")) + " " + from + "\n";
+    range += std::string(QT_TRANSLATE_NOOP("adm", "End:")) + " ";
+    range += stop == ADM_NO_PTS ? QT_TRANSLATE_NOOP("adm", "Next chapter or end of the video") : ADM_us2plain(stop);
+    std::string title = QT_TRANSLATE_NOOP("adm", "Chapter");
+    title += " " + std::to_string(chapters.spans.size() + 1);
+    if (!DIA_chapterTitle(range, title))
+        return;
+    const uint64_t wanted = stop;
+    if (!video_body->textAddChapter(start, stop, title))
+    {
+        GUI_Error_HIG(dialogTitle, QT_TRANSLATE_NOOP("adm", "Cannot add a chapter here"));
+        return;
+    }
+    if (stop != wanted)
+        GUI_Info_HIG(ADM_LOG_IMPORTANT, dialogTitle,
+                     QT_TRANSLATE_NOOP("adm", "The chapter ends at %s, the video does not continue in the source file"),
+                     ADM_us2plain(stop));
+    UI_notifyInfo(title.empty() ? from.c_str() : (title + ": " + from).c_str(), 4000);
 }
 /**
       \fn A_audioTrack

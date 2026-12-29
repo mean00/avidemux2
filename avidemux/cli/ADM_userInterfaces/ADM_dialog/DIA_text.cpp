@@ -11,6 +11,8 @@
  *   (at your option) any later version.                                   *
  *                                                                         *
  ***************************************************************************/
+#include <string>
+
 #include "ADM_default.h"
 
 /**
@@ -23,7 +25,14 @@ bool DIA_textTracks(void)
 /**
     \fn DIA_textEditor
 */
-bool DIA_textEditor(void)
+bool DIA_textEditor(bool chapters)
+{
+    return false;
+}
+/**
+    \fn DIA_chapterTitle
+*/
+bool DIA_chapterTitle(const std::string &range, std::string &title)
 {
     return false;
 }

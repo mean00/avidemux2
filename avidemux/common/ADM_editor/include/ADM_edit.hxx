@@ -423,6 +423,8 @@ public:
         int         textAddChapterTrack(void);
         int         textNewTrack(void);
         int         textDuplicateTrack(uint32_t index);
+        // Times in the edited video, stop may be ADM_NO_PTS and is updated if it is not possible. Can be undone.
+        bool        textAddChapter(uint64_t start, uint64_t &stop, const std::string &title);
         bool        textSetSpan(uint32_t index, uint32_t ref, uint32_t span, uint64_t start, uint64_t stop, const std::string &payload);
         bool        textAddSpan(uint32_t index, uint32_t ref, uint64_t start, uint64_t stop, const std::string &payload);
         bool        textRemoveSpan(uint32_t index, uint32_t ref, uint32_t span);
