@@ -18,10 +18,8 @@
 #include <QApplication>
 #include <QFrame>
 #include <QImage>
-#include <QLibraryInfo>
 #include <QPaintEngine>
 #include <QPainter>
-#include <QVersionNumber>
 #include <QWindow>
 #include <QMainWindow>
 #include "ADM_qtx.h"
@@ -39,15 +37,6 @@ extern "C" Display *XOpenDisplay(const char *display_name);
 #endif
 #ifdef __APPLE__
 #include <Carbon/Carbon.h>
-#else
-//
-#ifndef _WIN32
-// Linux
-#if defined(HAVE_QPLATFORM_NATIVE)
-#define USE_NATIVE_API 
-#include <QtGui/qpa/qplatformnativeinterface.h>
-#endif
-#endif
 #endif
 //
 #include "ADM_assert.h"
@@ -230,9 +219,12 @@ void UI_QT4VideoWidget(QFrame *host)
         if (videoWindow->windowHandle() && QuiMainWindows && QuiMainWindows->windowHandle())
         {
             videoWindow->windowHandle()->setParent(QuiMainWindows->windowHandle());
-            // Hook main window layout events to force Wayland subsurface alignment when parents dynamically map and
-            // shift
-            QuiMainWindows->installEventFilter(videoWindow);
+            // Hook layout events to force Wayland subsurface alignment when parents dynamically map and shift.
+            // Watching the main window alone is not enough: it gets them before the layout has been applied, and
+            // the video widget itself doesn't move relative to its parent. Without a paint event following by
+            // chance, the video would stay at an outdated position.
+            for (QWidget *w = videoWindow->parentWidget(); w; w = w->isWindow() ? NULL : w->parentWidget())
+                w->installEventFilter(videoWindow);
         }
     }
     videoWindow->show();
@@ -317,25 +309,13 @@ extern "C" Display *XOpenDisplay(const char *display_name);
 static void waylandWindowInfo(QWindow *handle)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    // Since Qt 6.9 winId() is the wl_surface, no private API needed. It was a mere counter before,
-    // so what matters is the version of Qt we are running with, not the one we were built with.
-    if (QLibraryInfo::version() >= QVersionNumber(6, 9))
-    {
-        auto *waylandApp = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        if (waylandApp)
-        {
-            myDisplay = waylandApp->display();
-            myWindowOpaque = reinterpret_cast<void *>(handle->winId());
-        }
+    if (!admQtHasWaylandSurface())
         return;
-    }
-#endif
-#ifdef USE_NATIVE_API
-    QPlatformNativeInterface *native = currentQApplication()->platformNativeInterface();
-    if (native)
+    auto *waylandApp = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    if (waylandApp)
     {
-        myDisplay = native->nativeResourceForIntegration("display");
-        myWindowOpaque = native->nativeResourceForWindow("surface", handle);
+        myDisplay = waylandApp->display();
+        myWindowOpaque = reinterpret_cast<void *>(handle->winId());
     }
 #endif
 }
@@ -348,7 +328,7 @@ static void systemWindowInfo_once()
     case QT_X11_ENGINE: {
         if (!myDisplay)
         {
-#ifdef USE_NATIVE_API
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
             auto *x11App = qApp->nativeInterface<QNativeInterface::QX11Application>();
             if (x11App)
             {
@@ -381,11 +361,8 @@ static void systemWindowInfo_once()
         {
             warned = true;
             ADM_warning("No wl_surface for the video window, accelerated video display will not work on Wayland. "
-                        "Built with Qt %s, running with Qt %s, Qt private API "
-#ifndef USE_NATIVE_API
-                        "not "
-#endif
-                        "available at build time.\n",
+                        "Built with Qt %s, running with Qt %s. Qt 6.9 or newer is needed for both, "
+                        "after an upgrade of Qt Avidemux may have to be rebuilt.\n",
                         QT_VERSION_STR, qVersion());
         }
     }
