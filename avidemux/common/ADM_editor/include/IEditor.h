@@ -130,6 +130,15 @@ public:
     virtual uint32_t getFrameSize(int count) = 0;
     virtual int  setVideoCodecProfile(const char *codec, const char *profile)=0;
     virtual bool audioSetAudioPoolLanguage(int poolIndex, const char *language)=0;
+    /* Text related, i.e. subtitles and chapters */
+    virtual uint32_t getNbTextTracks(void) = 0; /// all known tracks, active or not
+    virtual const ADM_edTextTrack *getTextTrack(uint32_t index) = 0;
+    virtual bool textClearTracks(void) = 0; /// disable all tracks
+    virtual bool textAddTrack(uint32_t index) = 0; /// enable a track
+    virtual bool textSetLanguage(uint32_t index, const std::string &language) = 0;
+    virtual bool textSetTitle(uint32_t index, const std::string &title) = 0;
+    virtual bool textSetFlags(uint32_t index, bool isDefault, bool isForced, bool isHearingImpaired) = 0;
+    virtual bool textSetShift(uint32_t index, int32_t shiftMs) = 0;
     // var
     virtual bool setVar(const char *key, const char *value)=0;
     virtual const char *getVar(const char *key)=0;

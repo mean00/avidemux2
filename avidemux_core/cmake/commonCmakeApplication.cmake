@@ -90,6 +90,7 @@ SET(coreLibs
   ADM_coreUI6
   ADM_coreUtils6
   ADM_coreSocket6
+  ADM_coreSubtitles6
   ADM_coreVideoEncoder6
   ADM_coreVideoFilter6
 )

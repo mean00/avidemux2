@@ -1,0 +1,43 @@
+/***************************************************************************
+    \file  ADM_edTextTrack.h
+    \brief Text tracks (subtitles and chapters) known by the editor
+ ***************************************************************************/
+
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+#pragma once
+#include <memory>
+#include <string>
+#include <vector>
+#include "ADM_textTrack.h"
+
+/// Tracks never change once loaded, so they can be shared
+typedef std::shared_ptr<const ADM_textTrack> TextTrackRef;
+
+/**
+    \class ADM_edTextTrack
+    \brief Entry of the text track pool. The text itself is stored per source file, see _VIDEOS::textTracks,
+           using the index in the pool.
+*/
+class ADM_edTextTrack
+{
+  public:
+    ADM_textTrackInfo info;     ///< used when saving, the user may change language, title and flags
+    ADM_textTrackInfo original; ///< as provided by the demuxer
+    bool active;                ///< keep it when saving
+    int32_t shiftMs;            ///< delay set by the user
+    ADM_edTextTrack() : active(true), shiftMs(0)
+    {
+    }
+    bool isChapters(void) const
+    {
+        return info.kind == ADM_TEXT_CHAPTERS;
+    }
+};
+typedef std::vector<ADM_edTextTrack> ListOfEdTextTracks;

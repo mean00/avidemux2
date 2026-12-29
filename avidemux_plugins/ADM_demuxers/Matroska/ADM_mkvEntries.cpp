@@ -53,8 +53,18 @@ class entryDesc
     void dump(void);
     uint32_t headerRepeatSize;
     uint8_t headerRepeat[MKV_MAX_REPEAT_HEADER_SIZE];
+    std::string name;
+    bool flagDefault, flagForced, flagHearingImpaired;
+    int nbEncodings;
+    uint32_t encodingScope;
+    int compression; // -1 if none, else like in mkv, 0 = zlib, 3 = header stripping
     entryDesc()
     {
+        flagDefault = true;
+        flagForced = flagHearingImpaired = false;
+        nbEncodings = 0;
+        encodingScope = 1;
+        compression = -1;
         language = "und";
         trackNo = 0;
         trackType = 0;
@@ -167,12 +177,61 @@ void entryDesc::dump(void)
         PRINT(chan);
         PRINT(bpp);
         break;
+    case 17:
+        printf("==>Subtitle\n");
+        printf("%s, %s, <%s>\n", codecId.c_str(), language.c_str(), name.c_str());
+        PRINT(extraDataLen);
+        break;
     default:
         printf("Unkown track type (%d)\n", trackType);
     }
 
     if (unsupported)
         printf("*** This track uses unsupported features and will be skipped ***\n");
+}
+
+/**
+    \fn addTextTrack
+    \brief Add a subtitle track. Contrary to audio and video, zlib compression is supported.
+*/
+void mkvHeader::addTextTrack(const entryDesc *entry)
+{
+    mkvTextTrack text;
+    ADM_textTrackInfo &info = text.track.info;
+    if (_textTracks.size() >= ADM_MKV_MAX_TEXT_TRACKS)
+        return;
+    if (!ADM_mkvCodecToTextKind(entry->codecId, &info.kind))
+    {
+        ADM_info("Subtitle format %s is not supported, skipping track.\n", entry->codecId.c_str());
+        return;
+    }
+    const bool stripped = entry->compression == 3 && !(entry->unsupported & UNSUPPORTED_COMPRESSION);
+    if ((entry->unsupported & UNSUPPORTED_ENCRYPTION) || entry->nbEncodings > 1 ||
+        !(entry->compression <= 0 || stripped))
+    {
+        ADM_warning("Subtitle track is encrypted or uses unsupported compression, skipping it.\n");
+        return;
+    }
+    text.streamIndex = entry->trackNo;
+    text.zlib = !entry->compression;
+    if (stripped)
+    {
+        text.headerRepeatSize = entry->headerRepeatSize;
+        memcpy(text.headerRepeat, entry->headerRepeat, entry->headerRepeatSize);
+    }
+    info.language = entry->language;
+    info.title = entry->name;
+    info.isDefault = entry->flagDefault;
+    info.isForced = entry->flagForced;
+    info.isHearingImpaired = entry->flagHearingImpaired;
+    if (entry->extraData && entry->extraDataLen)
+    {
+        info.codecHeader.assign((const char *)entry->extraData, entry->extraDataLen);
+        std::string inflated;
+        if (text.zlib && (entry->encodingScope & 2) && ADM_mkvInflate(info.codecHeader, inflated))
+            info.codecHeader = inflated;
+    }
+    _textTracks.push_back(text);
 }
 
 /**
@@ -190,6 +249,14 @@ uint8_t mkvHeader::analyzeOneTrack(void *head, uint32_t headlen)
     entryWalk((ADM_ebml_file *)head, headlen, &entry);
     entry.dump();
 
+    if (entry.trackType == 17)
+    {
+        addTextTrack(&entry);
+        if (entry.extraData)
+            delete[] entry.extraData;
+        entry.extraData = NULL;
+        return 1;
+    }
     if (entry.unsupported)
     {
         if (entry.extraData)
@@ -529,12 +596,18 @@ uint8_t entryWalk(ADM_ebml_file *head, uint64_t headlen, entryDesc *entry)
         }
         switch (id)
         {
-        case MKV_CONTENT_ENCODINGS:
         case MKV_CONTENT_ONE_ENCODING:
+            entry->nbEncodings++;
+            entry->compression = 0; // zlib is the default
+            // fall through
+        case MKV_CONTENT_ENCODINGS:
         case MKV_CONTENT_COMPRESSION:
             // Set unsupported flag proactively as in case of zlib compression, ContentCompression elem. may be empty.
             entry->unsupported |= UNSUPPORTED_CHECK_PENDING;
             entryWalk(&father, len, entry);
+            break;
+        case MKV_CONTENT_ENCODING_SCOPE:
+            entry->encodingScope = father.readUnsignedInt(len);
             break;
         case MKV_CONTENT_ENCODING_TYPE:
             if (father.readUnsignedInt(len))
@@ -545,7 +618,8 @@ uint8_t entryWalk(ADM_ebml_file *head, uint64_t headlen, entryDesc *entry)
             break;
         case MKV_CONTENT_COMPRESSION_ALGO:
             entry->unsupported &= ~UNSUPPORTED_CHECK_PENDING;
-            if (father.readUnsignedInt(len) != 3) // not header stripping
+            entry->compression = father.readUnsignedInt(len);
+            if (entry->compression != 3) // not header stripping
             {
                 entry->unsupported |= UNSUPPORTED_COMPRESSION;
                 ADM_warning("Unsupported content compression indicated, rejecting the track\n");
@@ -553,11 +627,15 @@ uint8_t entryWalk(ADM_ebml_file *head, uint64_t headlen, entryDesc *entry)
             break;
         case MKV_CONTENT_COMPRESSION_SETTINGS:
             if (entry->unsupported)
+            {
+                father.skip(len);
                 break;
+            }
             if (len > MKV_MAX_REPEAT_HEADER_SIZE)
             {
                 ADM_warning("Header repeat size out of bounds: %" PRIu64 " vs %d\n", len, MKV_MAX_REPEAT_HEADER_SIZE);
                 entry->unsupported |= UNSUPPORTED_COMPRESSION;
+                father.skip(len);
             }
             else
             {
@@ -571,6 +649,20 @@ uint8_t entryWalk(ADM_ebml_file *head, uint64_t headlen, entryDesc *entry)
             break;
         case MKV_TRACK_TYPE:
             entry->trackType = father.readUnsignedInt(len);
+            break;
+
+        case MKV_NAME:
+            if (!ADM_mkvReadString(&father, len, 1024, entry->name))
+                entry->name.clear();
+            break;
+        case MKV_FLAG_DEFAULT:
+            entry->flagDefault = !!father.readUnsignedInt(len);
+            break;
+        case MKV_FLAG_FORCED:
+            entry->flagForced = !!father.readUnsignedInt(len);
+            break;
+        case MKV_FLAG_HEARING_IMPAIRED:
+            entry->flagHearingImpaired = !!father.readUnsignedInt(len);
             break;
 
         case MKV_AUDIO_FREQUENCY:

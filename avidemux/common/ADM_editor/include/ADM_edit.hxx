@@ -185,7 +185,10 @@ protected:
                     PoolOfAudioTracks   audioTrackPool;
                     ActiveAudioTracks   activeAudioTracks;
 
-//****************************** Audio **********************************
+//****************************** Text ***********************************
+                    ListOfEdTextTracks  textTrackPool;
+                    void        addTextTracks(uint32_t ref);
+//****************************** /Text **********************************
                     uint8_t     getMagic(const char *name,uint32_t *magic);
                     bool        rederiveFrameType(vidHeader *demuxer);
 
@@ -399,6 +402,16 @@ public:
         bool        addAudioTrack(int poolIndex); /// Add an audio track in the active tracks
         bool        addExternalAudioTrack(const char *fileName); /// Add audio track from a file
         void        updateDefaultAudioTrack(void);
+
+        // text
+        uint32_t    getNbTextTracks(void);
+        const ADM_edTextTrack *getTextTrack(uint32_t index);
+        bool        textClearTracks(void);
+        bool        textAddTrack(uint32_t index);
+        bool        textSetLanguage(uint32_t index, const std::string &language);
+        bool        textSetTitle(uint32_t index, const std::string &title);
+        bool        textSetFlags(uint32_t index, bool isDefault, bool isForced, bool isHearingImpaired);
+        bool        textSetShift(uint32_t index, int32_t shiftMs);
 
         bool        seekFrame(int count);
         bool        seekKeyFrame(int count);

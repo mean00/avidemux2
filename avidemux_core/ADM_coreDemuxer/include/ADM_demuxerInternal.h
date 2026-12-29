@@ -16,7 +16,7 @@
 #ifndef ADM_videoInternal_H
 #define ADM_videoInternal_H
 
-#define ADM_DEMUXER_API_VERSION 3
+#define ADM_DEMUXER_API_VERSION 4
 #include "ADM_Video.h"
 #include "ADM_dynamicLoading.h"
 class ADM_demuxer : public ADM_LibWrapper

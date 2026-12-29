@@ -68,6 +68,7 @@ typedef struct
     uint32_t   mcoeff;   // matrix coefficients
 } aviColorInfo;
 
+class ADM_textTrack;
 /**
     \class vidHeader
     \brief Base Class for all demuxers
@@ -127,6 +128,13 @@ virtual        bool             unreliableBFramePts (void) { return false;} // B
 virtual     WAVHeader              *getAudioInfo(uint32_t i ) =0 ;
 virtual     uint8_t                 getAudioStream(uint32_t i,ADM_audioStream  **audio)=0;
 virtual     uint8_t                 getNbAudioStreams(void)=0;
+  //__________________________
+  //                 Text
+  //__________________________
+                                    /// Subtitles and chapters, the latter being a track using the kind ADM_TEXT_CHAPTERS
+virtual     uint32_t                getNbTextTracks(void) {return 0;}
+                                    /// The demuxer keeps ownership of the track
+virtual     const ADM_textTrack    *getTextTrack(uint32_t i) {return NULL;}
 // Frames
   //__________________________
   //                 video
