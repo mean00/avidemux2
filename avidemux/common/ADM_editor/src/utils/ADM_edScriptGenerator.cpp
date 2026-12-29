@@ -195,6 +195,8 @@ void ADM_ScriptGenerator::generateScript(std::iostream& stream,const GeneratorTy
             }
         }
     }
+    if(type==GENERATE_ALL)
+        saveTextTracks();
 	// -------- Muxer -----------------------
 	printf("Scripting muxer\n");
 	this->_scriptWriter->setMuxer(this->_editor->getCurrentMuxer());
@@ -215,6 +217,34 @@ bool ADM_ScriptGenerator::saveVideoFilters()
 		this->_scriptWriter->addVideoFilter(ADM_vf_getPluginFromTag(element->tag), element);
     }
     return true;
+}
+/**
+ * \fn saveTextTracks
+ * \brief Subtitles and chapters, only what differs from the source file
+ */
+void ADM_ScriptGenerator::saveTextTracks()
+{
+    const uint32_t nb = _editor->getNbTextTracks();
+    if (!nb) return;
+    printf("Scripting text tracks\n");
+    _scriptWriter->clearTextTracks();
+    for (uint32_t i = 0; i < nb; i++)
+    {
+        const ADM_edTextTrack *track = _editor->getTextTrack(i);
+        const ADM_textTrackInfo &info = track->info;
+        const ADM_textTrackInfo &original = track->original;
+        if (info.language != original.language)
+            _scriptWriter->setTextLanguage(i, info.language);
+        if (info.title != original.title)
+            _scriptWriter->setTextTitle(i, info.title);
+        if (info.isDefault != original.isDefault || info.isForced != original.isForced ||
+            info.isHearingImpaired != original.isHearingImpaired)
+            _scriptWriter->setTextFlags(i, info.isDefault, info.isForced, info.isHearingImpaired);
+        if (track->shiftMs)
+            _scriptWriter->setTextShift(i, track->shiftMs);
+        if (track->active)
+            _scriptWriter->addTextTrack(i);
+    }
 }
 /**
  * \fn init

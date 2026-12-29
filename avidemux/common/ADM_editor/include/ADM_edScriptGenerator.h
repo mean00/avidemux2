@@ -25,6 +25,7 @@ public:
         bool init(std::iostream& stream);
         bool end();
         bool saveVideoFilters();
+        void saveTextTracks();
 };
 
 #endif

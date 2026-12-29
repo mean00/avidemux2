@@ -43,6 +43,16 @@
 /* METHOD */ int  pySetChRemap:audioSetChannelRemap(int track,int enable, int frontLeft,int frontRight,int frontCenter,int sideLeft,int sideRight,int rearLeft,int rearRight,int rearCenter,int LFE)
 /* METHOD */ int  pySetAudioShift:audioSetShift(int track,int enable,int value)
 #
+# Text: subtitles and chapters
+#
+/* METHOD */ int  editor->getNbTextTracks:textTotalTracksCount(void)
+/* METHOD */ int  editor->textClearTracks:textClearTracks(void)
+/* METHOD */ int  editor->textAddTrack:textAddTrack(int track)
+/* METHOD */ int  editor->textSetLanguage:textSetLanguage(int track,str language)
+/* METHOD */ int  editor->textSetTitle:textSetTitle(int track,str title)
+/* METHOD */ int  editor->textSetFlags:textSetFlags(int track,int isDefault,int isForced,int isHearingImpaired)
+/* METHOD */ int  editor->textSetShift:textSetShift(int track,int shiftMs)
+#
 #  Audio info...
 #
 /* METHOD */ int pyGetNumberOfAudioTracks:audioTracksCount(void) 

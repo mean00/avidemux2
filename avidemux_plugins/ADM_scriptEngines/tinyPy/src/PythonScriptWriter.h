@@ -41,6 +41,12 @@ public:
     void setAudioShift(int trackIndex, bool active,int32_t shiftMs);
     void setAudioPoolLanguage(int trackIndex, const char *lang); // ! from pool, not activeAudioTrack
     void addExternalAudioTrack(int trackIndex,const char *file);
+    void clearTextTracks();
+    void addTextTrack(int trackIndex);
+    void setTextLanguage(int trackIndex, const std::string &language);
+    void setTextTitle(int trackIndex, const std::string &title);
+    void setTextFlags(int trackIndex, bool isDefault, bool isForced, bool isHearingImpaired);
+    void setTextShift(int trackIndex, int32_t shiftMs);
 };
 
 #endif
