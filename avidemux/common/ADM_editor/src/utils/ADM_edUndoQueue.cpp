@@ -44,6 +44,7 @@ bool ADM_Composer::addToUndoQueue(void)
     rec.markerB=b;
     for(int i=0;i<_segments.getNbRefVideos();i++) // only references, text is not duplicated
         rec.text.push_back(_segments.getRefVideo(i)->textTracks);
+    rec.timelineText=timelineText;
     // ...do some housekeeping...
     uint32_t m=MAX_UNDO_STEPS;
     if(m<10) m=10; // less than 10 undo steps is a bad idea, ignore the limit then
@@ -77,6 +78,8 @@ void ADM_Composer::restoreText(const undoQueueElem &rec)
                 vid->textTracks[k]=k<vid->textOriginals.size() ? vid->textOriginals[k] : TextTrackRef();
         }
     }
+    for(size_t k=0;k<timelineText.size();k++)
+        timelineText[k]=k<rec.timelineText.size() ? rec.timelineText[k] : timelineOriginals[k];
 }
 
 /**

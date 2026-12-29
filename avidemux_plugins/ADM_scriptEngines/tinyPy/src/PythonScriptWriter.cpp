@@ -295,6 +295,11 @@ void PythonScriptWriter::duplicateTextTrack(int trackIndex)
 {
     *(this->_stream) << "adm.textDuplicateTrack(" << trackIndex << ")" << std::endl;
 }
+void PythonScriptWriter::addExternalText(const std::string &file, const std::string &encoding, int videoFile)
+{
+    const std::string argument = textArgument(this->_stream, file);
+    *(this->_stream) << "adm.textAddExternal(" << argument << ", \"" << escapeText(encoding) << "\", " << videoFile << ")" << std::endl;
+}
 void PythonScriptWriter::setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text)
 {
     const std::string argument = textArgument(this->_stream, text);

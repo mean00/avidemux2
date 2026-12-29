@@ -1009,6 +1009,8 @@ uint8_t ADM_Composer::cleanup (void)
   audioTrackPool.clear();
   activeAudioTracks.clear();
   textTrackPool.clear();
+  timelineText.clear();
+  timelineOriginals.clear();
   return 1;
 }
 

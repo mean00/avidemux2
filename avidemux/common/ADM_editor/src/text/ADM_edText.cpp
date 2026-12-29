@@ -18,6 +18,7 @@
 #include "ADM_edit.hxx"
 #include "ADM_iso639.h"
 #include "ADM_textConvert.h"
+#include "ADM_textFile.h"
 #include "prefs.h"
 
 /**
@@ -201,12 +202,17 @@ bool ADM_Composer::getEditedText(uint32_t index, uint64_t from, uint64_t to, uin
         if (index < tracks.size() && tracks[index])
             ADM_projectText(*tracks[index], i, segments, entry.shiftMs * 1000LL, projected);
     }
+    const TextTrackRef timeline = getTextOfFile(index, ADM_TEXT_TIMELINE);
+    if (timeline) // there is nothing else then
+        ADM_projectTimelineText(*timeline, entry.shiftMs * 1000LL, projected);
     ADM_sortProjectedText(projected);
     ADM_clipProjectedText(projected, entry.isChapters(), from, to, origin);
     for (size_t i = 0; i < projected.size(); i++)
     {
         const ADM_projectedSpan &p = projected[i];
-        out.add(p.start, p.stop, _segments.getRefVideo(p.reference)->textTracks[index]->spans[p.index].payload);
+        const ADM_textTrack *track =
+            timeline ? timeline.get() : _segments.getRefVideo(p.reference)->textTracks[index].get();
+        out.add(p.start, p.stop, track->spans[p.index].payload);
     }
     return true;
 }
@@ -283,20 +289,33 @@ bool ADM_Composer::textSetShift(uint32_t index, int32_t shiftMs)
     return true;
 }
 /**
+    \fn textList
+    \brief All tracks of a source file or of the edited video
+*/
+ListOfTextTrackRefs *ADM_Composer::textList(uint32_t ref, bool original)
+{
+    if (ref == ADM_TEXT_TIMELINE)
+        return original ? &timelineOriginals : &timelineText;
+    if (ref >= (uint32_t)_segments.getNbRefVideos())
+        return NULL;
+    _VIDEOS *video = _segments.getRefVideo(ref);
+    return original ? &video->textOriginals : &video->textTracks;
+}
+/**
     \fn getTextOfFile
 */
 TextTrackRef ADM_Composer::getTextOfFile(uint32_t index, uint32_t ref)
 {
-    const _VIDEOS *video = ref < (uint32_t)_segments.getNbRefVideos() ? _segments.getRefVideo(ref) : NULL;
-    return video && index < video->textTracks.size() ? video->textTracks[index] : TextTrackRef();
+    const ListOfTextTrackRefs *tracks = textList(ref, false);
+    return tracks && index < tracks->size() ? (*tracks)[index] : TextTrackRef();
 }
 /**
     \fn getOriginalTextOfFile
 */
 TextTrackRef ADM_Composer::getOriginalTextOfFile(uint32_t index, uint32_t ref)
 {
-    const _VIDEOS *video = ref < (uint32_t)_segments.getNbRefVideos() ? _segments.getRefVideo(ref) : NULL;
-    return video && index < video->textOriginals.size() ? video->textOriginals[index] : TextTrackRef();
+    const ListOfTextTrackRefs *tracks = textList(ref, true);
+    return tracks && index < tracks->size() ? (*tracks)[index] : TextTrackRef();
 }
 /**
     \fn setTextOfFile
@@ -304,12 +323,15 @@ TextTrackRef ADM_Composer::getOriginalTextOfFile(uint32_t index, uint32_t ref)
 */
 bool ADM_Composer::setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track)
 {
-    if (index >= textTrackPool.size() || ref >= (uint32_t)_segments.getNbRefVideos())
+    ListOfTextTrackRefs *list = textList(ref, false);
+    // A track has either times of source files or times of the edited video
+    if (index >= textTrackPool.size() || !list ||
+        textTrackPool[index].isTimeline() != (ref == ADM_TEXT_TIMELINE))
     {
         ADM_warning("No text track %d for file %d\n", (int)index, (int)ref);
         return false;
     }
-    ListOfTextTrackRefs &tracks = _segments.getRefVideo(ref)->textTracks;
+    ListOfTextTrackRefs &tracks = *list;
     if (tracks.size() <= index)
         tracks.resize(index + 1);
     tracks[index] = track;
@@ -322,12 +344,15 @@ bool ADM_Composer::setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRe
 */
 ADM_textTrack *ADM_Composer::editableText(uint32_t index, uint32_t ref)
 {
-    if (index >= textTrackPool.size() || ref >= (uint32_t)_segments.getNbRefVideos())
+    ListOfTextTrackRefs *list = textList(ref, false);
+    // A track has either times of source files or times of the edited video
+    if (index >= textTrackPool.size() || !list ||
+        textTrackPool[index].isTimeline() != (ref == ADM_TEXT_TIMELINE))
     {
         ADM_warning("No text track %d for file %d\n", (int)index, (int)ref);
         return NULL;
     }
-    ListOfTextTrackRefs &tracks = _segments.getRefVideo(ref)->textTracks;
+    ListOfTextTrackRefs &tracks = *list;
     if (tracks.size() <= index)
         tracks.resize(index + 1);
     if (!tracks[index] || tracks[index].use_count() > 1)
@@ -337,6 +362,63 @@ ADM_textTrack *ADM_Composer::editableText(uint32_t index, uint32_t ref)
         tracks[index] = copy;
     }
     return const_cast<ADM_textTrack *>(tracks[index].get());
+}
+/**
+    \fn languageOfFile
+    \brief The language is often part of the name, such as movie.eng.srt
+*/
+static std::string languageOfFile(const std::string &name)
+{
+    const size_t end = name.find_last_of('.');
+    const size_t start = end == std::string::npos || !end ? end : name.find_last_of('.', end - 1);
+    if (start != std::string::npos)
+    {
+        const std::string code = name.substr(start + 1, end - start - 1);
+        const int index = code.size() == 2 || code.size() == 3 ? ADM_getIndexForIso639(code.c_str()) : -1;
+        if (index >= 0)
+            return ADM_getLanguageList()[index].iso639_2;
+    }
+    return ADM_UNKNOWN_LANGUAGE;
+}
+/**
+    \fn textAddExternal
+*/
+int ADM_Composer::textAddExternal(const std::string &name, const std::string &encoding, uint32_t ref)
+{
+    ListOfTextTrackRefs *tracks = textList(ref, false), *originals = textList(ref, true);
+    std::string content, text;
+    std::shared_ptr<ADM_textTrack> track(new ADM_textTrack);
+    if (!tracks || !_segments.getNbRefVideos())
+    {
+        ADM_warning("There is no file %d\n", (int)ref);
+        return -1;
+    }
+    if (!ADM_loadTextFile(name, content) || !ADM_textToUtf8(content, encoding, text) ||
+        !ADM_parseTextFile(text, *track) || track->info.kind == ADM_TEXT_CHAPTERS)
+    {
+        ADM_warning("%s is not a subtitle file or uses another encoding\n", name.c_str());
+        return -1;
+    }
+    if (ref != ADM_TEXT_TIMELINE)
+        track->shift(textFileOffset(ref));
+    track->finalize(0);
+    track->info.language = languageOfFile(name);
+    for (size_t i = 0; i < track->spans.size(); i++) // must be unique, sorted already
+        track->spans[i].order = (uint32_t)i;
+
+    ADM_edTextTrack entry;
+    entry.info = entry.original = track->info;
+    entry.added = true;
+    entry.externalFile = name;
+    entry.encoding = encoding;
+    entry.externalRef = ref;
+    textTrackPool.push_back(entry);
+    tracks->resize(textTrackPool.size());
+    originals->resize(textTrackPool.size());
+    tracks->back() = originals->back() = track;
+    ADM_info("%s added as text track %d: %s, language %s, %d spans\n", name.c_str(), (int)textTrackPool.size() - 1,
+             ADM_textKindToString(track->info.kind), track->info.language.c_str(), (int)track->spans.size());
+    return (int)textTrackPool.size() - 1;
 }
 /**
     \fn textAddChapterTrack
@@ -388,6 +470,15 @@ int ADM_Composer::textDuplicateTrack(uint32_t index)
         entry.duplicateOf = (int)index;
     const uint32_t copy = (uint32_t)textTrackPool.size();
     textTrackPool.push_back(entry);
+    if (entry.isTimeline())
+    {
+        const TextTrackRef current = getTextOfFile(index, ADM_TEXT_TIMELINE);
+        setText(timelineOriginals, copy, getOriginalTextOfFile(index, ADM_TEXT_TIMELINE));
+        setText(timelineText, copy, current);
+        for (size_t k = 0; k < undoQueue.size(); k++)
+            setText(undoQueue[k].timelineText, copy, current);
+        return (int)copy;
+    }
     for (int i = 0; i < _segments.getNbRefVideos(); i++)
     {
         _VIDEOS *video = _segments.getRefVideo(i);

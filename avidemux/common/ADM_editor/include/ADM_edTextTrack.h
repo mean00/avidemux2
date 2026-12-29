@@ -39,8 +39,16 @@ class ADM_edTextTrack
     int32_t shiftMs;            ///< delay set by the user
     bool added;                 ///< not found in any video file, a script must create it
     int duplicateOf;            ///< track it is a copy of, never a copy itself, -1 if this is not a copy
-    ADM_edTextTrack() : active(true), shiftMs(0), added(false), duplicateOf(-1)
+    std::string externalFile;   ///< subtitle file added by the user, empty if it is something else
+    std::string encoding;       ///< of that file, empty if it is unicode
+    uint32_t externalRef;       ///< source file its times belong to or ADM_TEXT_TIMELINE
+    ADM_edTextTrack() : active(true), shiftMs(0), added(false), duplicateOf(-1), externalRef(0)
     {
+    }
+    /// The times are the ones of the edited video, cuts have no influence
+    bool isTimeline(void) const
+    {
+        return !externalFile.empty() && externalRef == ADM_TEXT_TIMELINE;
     }
     bool isChapters(void) const
     {

@@ -120,6 +120,7 @@ std::vector<MenuEntry> myMenuAudio(_myMenuAudio, _myMenuAudio + sizeof(_myMenuAu
 static const MenuEntry _myMenuText[] = {
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Select Tracks"), NULL, ACT_TEXT_SELECT_TRACKS, NULL, NULL, 0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Edit Track"), NULL, ACT_TEXT_EDIT_TRACK, NULL, NULL, 0},
+    {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Add Subtitle File..."), NULL, ACT_TEXT_ADD_FILE, NULL, NULL, 0},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Save Track As..."), NULL, ACT_TEXT_SAVE_TRACK, NULL, NULL, 0},
     {MENU_SEPARATOR, "-", NULL, ACT_DUMMY, NULL, NULL, 1},
     {MENU_ACTION, QT_TRANSLATE_NOOP("adm", "Edit Chapters"), NULL, ACT_TEXT_EDIT_CHAPTERS, NULL, NULL, 0},

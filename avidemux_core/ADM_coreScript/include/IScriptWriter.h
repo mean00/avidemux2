@@ -56,6 +56,7 @@ public:
     virtual void addChapterTrack() {}
     virtual void newTextTrack() {}
     virtual void duplicateTextTrack(int trackIndex) {}
+    virtual void addExternalText(const std::string &file, const std::string &encoding, int videoFile) {}
     virtual void setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text) {}
     virtual void addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text) {}
     virtual void removeTextSpan(int trackIndex, int file, int span) {}

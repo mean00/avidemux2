@@ -165,35 +165,87 @@ bool A_textSaveSidecars(const std::string &video, const std::vector<ADM_textTrac
     return ok;
 }
 /**
+    \fn loadText
+    \brief Let the user select a file, find out what the times are for, and the encoding if it is not unicode
+    @param ref file or ADM_TEXT_TIMELINE
+*/
+static bool loadText(const char *title, const char *extension, std::string &name, std::string &encoding, uint32_t *ref,
+                     ADM_textTrack &track)
+{
+    char buffer[MAX_NAME] = {0};
+    if (!FileSel_SelectRead(title, buffer, MAX_NAME, NULL, extension))
+        return false;
+    std::string content, text;
+    name = buffer;
+    encoding.clear();
+    if (!ADM_loadTextFile(name, content))
+    {
+        GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "Cannot read the file"));
+        return false;
+    }
+    const bool unicode = ADM_textToUtf8(content, encoding, text);
+    static const char *encodings[] = {ADM_TEXT_ENCODING_CP1250, ADM_TEXT_ENCODING_CP1252};
+    static const diaMenuEntry encodingNames[] = {
+        {0, QT_TRANSLATE_NOOP("adm", "Central European (Windows-1250)"), NULL},
+        {1, QT_TRANSLATE_NOOP("adm", "Western European (Windows-1252)"), NULL}};
+    textMenu timing;
+    addTimingChoices(timing);
+    uint32_t choice = 0, encodingIndex = 0;
+    diaElemMenuDynamic timingMenu(&choice, QT_TRANSLATE_NOOP("adm", "_Times belong to:"),
+                                  (uint32_t)timing.entries.size(), &timing.entries[0]);
+    diaElemMenu encodingMenu(&encodingIndex, QT_TRANSLATE_NOOP("adm", "_Not a Unicode file, encoding:"), 2,
+                             encodingNames);
+    diaElem *elems[] = {&timingMenu, &encodingMenu};
+    if (!diaFactoryRun(title, unicode ? 1 : 2, elems))
+        return false;
+    if (!unicode)
+    {
+        encoding = encodings[encodingIndex];
+        ADM_textToUtf8(content, encoding, text);
+    }
+    *ref = choice < video_body->getVideoCount() ? choice : ADM_TEXT_TIMELINE;
+    if (!ADM_parseTextFile(text, track))
+    {
+        GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "The format of this file is not supported"));
+        return false;
+    }
+    return true;
+}
+/**
+    \fn A_textAddFile
+    \brief Add a subtitle file as new track
+*/
+void A_textAddFile(void)
+{
+    const char *title = QT_TRANSLATE_NOOP("adm", "Add Subtitle File");
+    std::string name, encoding;
+    uint32_t ref;
+    ADM_textTrack track;
+    if (!loadText(title, NULL, name, encoding, &ref, track))
+        return;
+    if (track.info.kind == ADM_TEXT_CHAPTERS)
+    {
+        if (!video_body->textImportChapters(track, ref))
+            GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "The chapters are not part of the video"));
+        return;
+    }
+    if (video_body->textAddExternal(name, encoding, ref) < 0)
+        GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "The format of this file is not supported"));
+}
+/**
     \fn A_textImportChapters
 */
 void A_textImportChapters(void)
 {
-    char name[MAX_NAME] = {0};
-    if (!FileSel_SelectRead(QT_TRANSLATE_NOOP("adm", "Select Chapter File"), name, MAX_NAME, NULL, "txt"))
+    const char *title = QT_TRANSLATE_NOOP("adm", "Import Chapters");
+    std::string name, encoding;
+    uint32_t ref;
+    ADM_textTrack track;
+    if (!loadText(title, "txt", name, encoding, &ref, track))
         return;
-    std::string content;
-    ADM_textTrack chapters;
-    if (!ADM_loadTextFile(name, content))
-    {
-        GUI_Error_HIG(QT_TRANSLATE_NOOP("adm", "Chapters"), QT_TRANSLATE_NOOP("adm", "Cannot read the file"));
-        return;
-    }
-    if (!ADM_isUtf8(content) || !ADM_parseChapters(content, chapters))
-    {
-        GUI_Error_HIG(QT_TRANSLATE_NOOP("adm", "Chapters"),
-                      QT_TRANSLATE_NOOP("adm", "There are no chapters in that file, or it is not UTF-8 encoded"));
-        return;
-    }
-    textMenu timing;
-    addTimingChoices(timing);
-    uint32_t choice = 0;
-    diaElemMenuDynamic timingMenu(&choice, QT_TRANSLATE_NOOP("adm", "_Times belong to:"), (uint32_t)timing.entries.size(),
-                                  &timing.entries[0]);
-    diaElem *elems[] = {&timingMenu};
-    if (!diaFactoryRun(QT_TRANSLATE_NOOP("adm", "Import Chapters"), 1, elems))
-        return;
-    if (!video_body->textImportChapters(chapters, choice < video_body->getVideoCount() ? choice : ADM_TEXT_TIMELINE))
-        GUI_Error_HIG(QT_TRANSLATE_NOOP("adm", "Chapters"), QT_TRANSLATE_NOOP("adm", "The chapters are not part of the video"));
+    if (track.info.kind != ADM_TEXT_CHAPTERS)
+        GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "There are no chapters in that file"));
+    else if (!video_body->textImportChapters(track, ref))
+        GUI_Error_HIG(title, QT_TRANSLATE_NOOP("adm", "The chapters are not part of the video"));
 }
 // EOF

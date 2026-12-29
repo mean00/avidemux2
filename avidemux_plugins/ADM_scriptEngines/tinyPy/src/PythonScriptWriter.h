@@ -50,6 +50,7 @@ public:
     void addChapterTrack();
     void newTextTrack();
     void duplicateTextTrack(int trackIndex);
+    void addExternalText(const std::string &file, const std::string &encoding, int videoFile);
     void setTextSpan(int trackIndex, int file, int span, uint64_t start, uint64_t stop, const std::string &text);
     void addTextSpan(int trackIndex, int file, uint64_t start, uint64_t stop, const std::string &text);
     void removeTextSpan(int trackIndex, int file, int span);

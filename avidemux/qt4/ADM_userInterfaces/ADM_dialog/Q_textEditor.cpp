@@ -170,7 +170,18 @@ void textEditorDialog::addTrack(int index)
 
     track t;
     t.index = index;
-    t.model = new textModel(entry->info, files, segments, entry->shiftMs * 1000LL, this);
+    if (entry->isTimeline())
+    {
+        textModel::sourceFile timeline;
+        timeline.track = video_body->getTextOfFile(index, ADM_TEXT_TIMELINE);
+        timeline.original = video_body->getOriginalTextOfFile(index, ADM_TEXT_TIMELINE);
+        timeline.duration = video_body->getVideoDuration();
+        t.model = new textModel(entry->info, timeline, entry->shiftMs * 1000LL, this);
+    }
+    else
+    {
+        t.model = new textModel(entry->info, files, segments, entry->shiftMs * 1000LL, this);
+    }
     connect(t.model, SIGNAL(refused(QString)), this, SLOT(showMessage(QString)));
     connect(t.model, SIGNAL(changed()), this, SLOT(modelChanged()));
     connect(t.model, SIGNAL(modelReset()), this, SLOT(modelReset()));
@@ -200,7 +211,7 @@ void textEditorDialog::trackChanged(int index)
     message->clear();
     if (model)
     {
-        view->setColumnHidden(textModel::colFile, video_body->getVideoCount() < 2);
+        view->setColumnHidden(textModel::colFile, model->isTimeline() || video_body->getVideoCount() < 2);
         for (int i = 0; i < textModel::colText; i++)
             view->resizeColumnToContents(i);
         if (proxy->rowCount())
@@ -523,7 +534,8 @@ void textEditorDialog::apply(void)
         const std::vector<textModel::sourceFile> &files = tracks[i].model->getFiles();
         const int index = tracks[i].index < 0 ? video_body->textAddChapterTrack() : tracks[i].index;
         for (size_t k = 0; k < files.size(); k++)
-            video_body->setTextOfFile(index, (uint32_t)k, files[k].track);
+            video_body->setTextOfFile(index, tracks[i].model->isTimeline() ? ADM_TEXT_TIMELINE : (uint32_t)k,
+                                      files[k].track);
     }
 }
 /**

@@ -52,6 +52,7 @@
 /* METHOD */ int  editor->textSetTitle:textSetTitle(int track,str title)
 /* METHOD */ int  editor->textSetFlags:textSetFlags(int track,int isDefault,int isForced,int isHearingImpaired)
 /* METHOD */ int  editor->textSetShift:textSetShift(int track,int shiftMs)
+/* METHOD */ int  editor->textAddExternal:textAddExternal(str name,str encoding,int file)
 /* METHOD */ int  editor->textAddChapterTrack:textAddChapterTrack(void)
 /* METHOD */ int  editor->textNewTrack:textNewTrack(void)
 /* METHOD */ int  editor->textDuplicateTrack:textDuplicateTrack(int track)

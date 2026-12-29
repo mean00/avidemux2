@@ -187,6 +187,9 @@ protected:
 
 //****************************** Text ***********************************
                     ListOfEdTextTracks  textTrackPool;
+                    ListOfTextTrackRefs timelineText;      // possibly edited by the user
+                    ListOfTextTrackRefs timelineOriginals; // as loaded
+                    ListOfTextTrackRefs *textList(uint32_t ref, bool original);
                     void        addTextTracks(uint32_t ref);
                     ADM_textTrack *editableText(uint32_t index, uint32_t ref);
                     uint64_t    textFileOffset(uint32_t ref);
@@ -253,6 +256,7 @@ typedef struct
     uint64_t markerA;
     uint64_t markerB;
     std::vector<ListOfTextTrackRefs> text; // per source file
+    ListOfTextTrackRefs timelineText;
 }undoQueueElem;
 
 typedef std::vector <undoQueueElem> ListOfUndoQueueElements;
@@ -421,6 +425,7 @@ public:
         TextTrackRef getTextOfFile(uint32_t index, uint32_t ref);
         TextTrackRef getOriginalTextOfFile(uint32_t index, uint32_t ref);
         bool        setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track);
+        int         textAddExternal(const std::string &name, const std::string &encoding, uint32_t ref);
         int         textAddChapterTrack(void);
         int         textNewTrack(void);
         int         textDuplicateTrack(uint32_t index);

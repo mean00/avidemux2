@@ -147,6 +147,9 @@ public:
     virtual TextTrackRef getTextOfFile(uint32_t index, uint32_t ref) = 0;         /// may be empty
     virtual TextTrackRef getOriginalTextOfFile(uint32_t index, uint32_t ref) = 0; /// before any change, may be empty
     virtual bool setTextOfFile(uint32_t index, uint32_t ref, const TextTrackRef &track) = 0;
+    /// Add a subtitle file. Leave encoding empty for unicode. Its times belong to file ref or, if it is
+    /// ADM_TEXT_TIMELINE, to the edited video. Return the index or -1.
+    virtual int textAddExternal(const std::string &name, const std::string &encoding, uint32_t ref) = 0;
     virtual int textAddChapterTrack(void) = 0; /// return the index, does nothing if there is one already
     virtual int textNewTrack(void) = 0;        /// add an empty subtitle track, return the index or -1
     virtual int textDuplicateTrack(uint32_t index) = 0; /// not for chapters, return the index or -1

@@ -137,9 +137,16 @@ textTimeDialog::textTimeDialog(QWidget *parent, const textModel *model, int row,
     showTimes(NULL);
     showResult(true, QString());
 
+    if (model->isTimeline())
+    {
+        QWidget *widgets[] = {source.label, source.start, source.stop, source.duration};
+        for (int i = 0; i < 4; i++)
+            widgets[i]->hide();
+    }
+
     // Start with the time the user clicked at
-    const timeRow &clicked =
-        times.active && (column == textModel::colStart || column == textModel::colStop) ? edited : source;
+    const bool isEdited = column == textModel::colStart || column == textModel::colStop;
+    const timeRow &clicked = model->isTimeline() || (times.active && isEdited) ? edited : source;
     textTimeEdit *first =
         column == textModel::colSourceStop || column == textModel::colStop ? clicked.stop : clicked.start;
     first->setFocus();
@@ -236,7 +243,7 @@ void textTimeDialog::showTimes(const QObject *typing)
         const timeRow &r = i ? edited : source;
         const uint64_t start = (i ? times.editedStart : times.start) / 1000;
         const uint64_t stop = (i ? times.editedStop : times.stop) / 1000;
-        const bool available = !i || times.active;
+        const bool available = !i || times.active || model->isTimeline();
         textTimeEdit *edits[] = {r.start, r.stop, r.duration};
         const uint64_t values[] = {start, stop, stop - start};
         for (int k = 0; k < 3; k++)

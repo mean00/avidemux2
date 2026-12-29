@@ -820,6 +820,21 @@ static tp_obj zzpy_textAddChapterTrack(TP)
   int r = editor->textAddChapterTrack();
   return tp_number(r);
 }
+// textAddExternal -> int editor->textAddExternal(str str int)
+static tp_obj zzpy_textAddExternal(TP)
+{
+  tp_obj self = tp_getraw(tp);
+  IScriptEngine *engine = (IScriptEngine*)tp_get(tp, tp->builtins, tp_string("userdata")).data.val;
+  IEditor *editor = engine->editor();
+  TinyParams pm(tp);
+  void *me = (void *)pm.asThis(&self, ADM_PYID_AVIDEMUX);
+
+  const char *p0 = pm.asString();
+  const char *p1 = pm.asString();
+  int p2 = pm.asInt();
+  int r = editor->textAddExternal(p0, p1, p2);
+  return tp_number(r);
+}
 // textAddSpan -> int editor->textAddSpan(int int double double str)
 static tp_obj zzpy_textAddSpan(TP)
 {
@@ -1274,6 +1289,10 @@ tp_obj zzpy__pyAvidemux_get(tp_vm *vm)
   {
     return tp_method(vm, self, zzpy_textAddChapterTrack);
   }
+  if (!strcmp(key, "textAddExternal"))
+  {
+    return tp_method(vm, self, zzpy_textAddExternal);
+  }
   if (!strcmp(key, "textAddSpan"))
   {
     return tp_method(vm, self, zzpy_textAddSpan);
@@ -1436,6 +1455,7 @@ static tp_obj zzpy__pyAvidemux_help(TP)
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setPostProc(int type, int strength, int swapuv)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t setSourceTrackLanguage(int track, str language)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddChapterTrack()\n");
+  engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddExternal(str name, str encoding, int file)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddSpan(int track, int file, double start, double stop, str text)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textAddTrack(int track)\n");
   engine->callEventHandlers(IScriptEngine::Information, NULL, -1, "int\t textClearTracks()\n");

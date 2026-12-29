@@ -78,12 +78,18 @@ class textModel : public QAbstractTableModel
         uint64_t stop;
         bool active;
         bool tooShort;
-        uint64_t editedStart; ///< in the edited video, only if active
+        uint64_t editedStart; ///< in the edited video, only if active or isTimeline
         uint64_t editedStop;
     };
 
     textModel(const ADM_textTrackInfo &info, const std::vector<sourceFile> &files, const ListOfTextSegments &segments,
               int64_t shiftUs, QObject *parent = NULL);
+    /// For a track using the times of the edited video. It has no source times.
+    textModel(const ADM_textTrackInfo &info, const sourceFile &track, int64_t shiftUs, QObject *parent = NULL);
+    bool isTimeline(void) const
+    {
+        return _timeline;
+    }
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     int columnCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -171,6 +177,7 @@ class textModel : public QAbstractTableModel
     std::vector<TrackRef> _initial;
     ListOfTextSegments _segments;
     int64_t _shiftUs;
+    bool _timeline;
     std::vector<rowInfo> _rows;
     std::vector<Snapshot> _undo, _redo;
     bool _typing; ///< the last step was a change of the text of _typingSpan
@@ -185,6 +192,7 @@ class textModel : public QAbstractTableModel
     static int indexOf(const ADM_textTrack *track, uint32_t order);
     uint32_t newOrder(uint32_t file) const;
     void project(const rowInfo &row, const spanTimes &times, ListOfProjectedSpans &projected, bool *tooShort) const;
+    uint64_t timelineTime(uint64_t time) const;
     bool refuse(const char *reason);
     QString plainText(const rowInfo &row) const;
 };

@@ -32,11 +32,34 @@
 textModel::textModel(const ADM_textTrackInfo &info, const std::vector<sourceFile> &files,
                      const ListOfTextSegments &segments, int64_t shiftUs, QObject *parent)
     : QAbstractTableModel(parent), _info(info), _parser(info), _files(files), _segments(segments), _shiftUs(shiftUs),
-      _typing(false)
+      _timeline(false), _typing(false)
 {
     _typingSpan.file = _typingSpan.order = 0;
     _initial = snapshot();
     computeRows(_rows);
+}
+textModel::textModel(const ADM_textTrackInfo &info, const sourceFile &track, int64_t shiftUs, QObject *parent)
+    : QAbstractTableModel(parent), _info(info), _parser(info), _files(1, track), _shiftUs(shiftUs), _timeline(true),
+      _typing(false)
+{
+    // Same as a single file without any cuts
+    ADM_textSegment segment;
+    segment.reference = 0;
+    segment.refStart = segment.start = 0;
+    segment.duration = track.duration;
+    _segments.push_back(segment);
+    _typingSpan.file = _typingSpan.order = 0;
+    _initial = snapshot();
+    computeRows(_rows);
+}
+/**
+    \fn timelineTime
+    \brief What we show, even if it is beyond the end of the video
+*/
+uint64_t textModel::timelineTime(uint64_t time) const
+{
+    const int64_t shifted = (int64_t)time + _shiftUs;
+    return shifted > 0 ? shifted : 0;
 }
 /**
     \fn timeToString
@@ -352,12 +375,16 @@ QVariant textModel::data(const QModelIndex &index, int role) const
         case colFile:
             return row.file + 1;
         case colSourceStart:
-            return timeToString(span.start);
+            return _timeline ? QString() : timeToString(span.start);
         case colSourceStop:
-            return timeToString(span.stop);
+            return _timeline ? QString() : timeToString(span.stop);
         case colStart:
+            if (_timeline)
+                return timeToString(timelineTime(span.start));
             return row.active ? timeToString(row.start) : QString();
         case colStop:
+            if (_timeline)
+                return timeToString(timelineTime(span.stop));
             return row.active ? timeToString(row.stop) : QString();
         case colActive:
             if (!row.active)
@@ -389,8 +416,8 @@ textModel::spanTimes textModel::rowTimes(int row) const
     times.stop = spanOf(info).stop;
     times.active = info.active;
     times.tooShort = info.tooShort;
-    times.editedStart = info.start;
-    times.editedStop = info.stop;
+    times.editedStart = _timeline ? timelineTime(times.start) : info.start;
+    times.editedStop = _timeline ? timelineTime(times.stop) : info.stop;
     return times;
 }
 /**
@@ -425,6 +452,12 @@ bool textModel::changeSourceTimes(int row, uint64_t start, uint64_t stop, spanTi
     times.stop = stop;
     project(info, times, projected, &times.tooShort);
     times.active = !projected.empty();
+    if (_timeline)
+    {
+        times.editedStart = timelineTime(start);
+        times.editedStop = timelineTime(stop);
+        return true;
+    }
     // If there are several appearances, stay with the one of this row
     const int64_t expected = (int64_t)info.start + ((int64_t)start - (int64_t)spanOf(info).start);
     int64_t best = -1;
@@ -450,6 +483,16 @@ bool textModel::changeEditedTimes(int row, uint64_t start, uint64_t stop, spanTi
     {
         reason = QT_TRANSLATE_NOOP("qtexteditor", "The start must be before the end");
         return false;
+    }
+    if (_timeline)
+    {
+        if ((start != times.editedStart && (int64_t)start < _shiftUs) || (int64_t)stop < _shiftUs)
+        {
+            reason = QT_TRANSLATE_NOOP("qtexteditor", "This is not possible with the shift of the track");
+            return false;
+        }
+        return changeSourceTimes(row, start != times.editedStart ? start - _shiftUs : times.start,
+                                 stop != times.editedStop ? stop - _shiftUs : times.stop, times, reason);
     }
     // The part of a span which has been cut out must not get lost by changing the other end
     spanTimes wanted = times;

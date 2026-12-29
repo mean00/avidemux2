@@ -238,6 +238,9 @@ void ADM_ScriptGenerator::saveTextTracks()
             const ADM_edTextTrack *track = _editor->getTextTrack(i);
             if (track->added != !!added) continue;
             if (track->duplicateOf >= 0) _scriptWriter->duplicateTextTrack(indices[track->duplicateOf]);
+            else if (added && !track->externalFile.empty())
+                _scriptWriter->addExternalText(track->externalFile, track->encoding,
+                                               track->isTimeline() ? -1 : (int)track->externalRef);
             else if (added && track->isChapters()) _scriptWriter->addChapterTrack();
             else if (added) _scriptWriter->newTextTrack();
             indices[i] = target++;
@@ -261,6 +264,8 @@ void ADM_ScriptGenerator::saveTextTracks()
             _scriptWriter->setTextShift(index, track->shiftMs);
         for (uint32_t file = 0; file < _editor->getVideoCount(); file++)
             saveTextSpans(i, index, file);
+        if (track->isTimeline())
+            saveTextSpans(i, index, -1);
         if (track->active)
             _scriptWriter->addTextTrack(index);
     }
@@ -268,6 +273,7 @@ void ADM_ScriptGenerator::saveTextTracks()
 /**
  * \fn saveTextSpans
  * \brief Only write the spans changed by the user
+ * @param file -1 stands for the edited video, same as ADM_TEXT_TIMELINE
  */
 void ADM_ScriptGenerator::saveTextSpans(int track, int scriptTrack, int file)
 {
