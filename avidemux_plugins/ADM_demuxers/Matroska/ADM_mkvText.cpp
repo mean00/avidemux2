@@ -31,7 +31,8 @@ bool ADM_mkvCodecToTextKind(const std::string &codec, ADM_textKind *kind)
         ADM_textKind kind;
     } codecs[] = {{"S_TEXT/UTF8", ADM_TEXT_SRT},    {"S_TEXT/ASCII", ADM_TEXT_SRT}, {"S_TEXT/ASS", ADM_TEXT_ASS},
                   {"S_TEXT/SSA", ADM_TEXT_ASS},     {"S_ASS", ADM_TEXT_ASS},        {"S_SSA", ADM_TEXT_ASS},
-                  {"S_TEXT/WEBVTT", ADM_TEXT_WEBVTT}};
+                  {"S_TEXT/WEBVTT", ADM_TEXT_WEBVTT},
+                  {"D_WEBVTT/SUBTITLES", ADM_TEXT_WEBVTT}, {"D_WEBVTT/CAPTIONS", ADM_TEXT_WEBVTT}};
     for (size_t i = 0; i < sizeof(codecs) / sizeof(codecs[0]); i++)
     {
         if (codec != codecs[i].name)
@@ -40,6 +41,29 @@ bool ADM_mkvCodecToTextKind(const std::string &codec, ADM_textKind *kind)
         return true;
     }
     return false;
+}
+/**
+    \fn ADM_mkvWebmVttPayload
+    \brief D_WEBVTT blocks are identifier EOL settings EOL text, EOL is LF or CR LF. We only use LF.
+*/
+bool ADM_mkvWebmVttPayload(const std::string &in, std::string &out)
+{
+    out.clear();
+    size_t pos = 0;
+    for (int i = 0; i < 2; i++)
+    {
+        const size_t eol = in.find('\n', pos);
+        if (eol == std::string::npos)
+            return false;
+        const bool cr = eol > pos && in[eol - 1] == '\r';
+        out.append(in, pos, eol - pos - (cr ? 1 : 0));
+        out += '\n';
+        pos = eol + 1;
+    }
+    const size_t end = in.find_last_not_of("\r\n");
+    if (end != std::string::npos && end >= pos)
+        out.append(in, pos, end + 1 - pos);
+    return true;
 }
 /**
     \fn ADM_mkvInflate
@@ -157,7 +181,17 @@ void mkvHeader::addTextBlock(ADM_ebml_file *parser, int textTrack, uint64_t tail
         order = (uint32_t)atoi(payload.c_str());
         payload.erase(0, comma + 1);
     }
-    if (text.track.info.kind == ADM_TEXT_WEBVTT)
+    if (text.inlineSettings)
+    {
+        std::string cue;
+        if (!ADM_mkvWebmVttPayload(payload, cue))
+        {
+            ADM_warning("Invalid WebVTT block, skipping it.\n");
+            return;
+        }
+        payload.swap(cue);
+    }
+    else if (text.track.info.kind == ADM_TEXT_WEBVTT)
         payload.insert(0, "\n\n"); // identifier and settings may follow in the block additions
     int64_t start = (int64_t)clusterTimeCodeMs + timecode;
     if (start < 0)
@@ -175,11 +209,12 @@ void mkvHeader::completeTextBlock(uint64_t duration, const std::string &addition
     if (_lastTextTrack < 0)
         return;
     ADM_textTrack &track = _textTracks[_lastTextTrack].track;
+    const bool inlineSettings = _textTracks[_lastTextTrack].inlineSettings;
     ADM_textSpan &span = track.spans.back();
     _lastTextTrack = -1;
     if (duration && duration < UINT32_MAX)
         span.stop = span.start + duration * _timeBase;
-    if (track.info.kind == ADM_TEXT_WEBVTT && !additional.empty())
+    if (track.info.kind == ADM_TEXT_WEBVTT && !inlineSettings && !additional.empty())
     {
         // settings LF identifier LF comments
         const size_t eol = additional.find('\n');

@@ -223,7 +223,8 @@ void mkvHeader::addTextTrack(const entryDesc *entry)
     info.title = entry->name;
     info.isDefault = entry->flagDefault;
     info.isForced = entry->flagForced;
-    info.isHearingImpaired = entry->flagHearingImpaired;
+    text.inlineSettings = !entry->codecId.compare(0, 9, "D_WEBVTT/");
+    info.isHearingImpaired = entry->flagHearingImpaired || entry->codecId == "D_WEBVTT/CAPTIONS";
     if (entry->extraData && entry->extraDataLen)
     {
         info.codecHeader.assign((const char *)entry->extraData, entry->extraDataLen);

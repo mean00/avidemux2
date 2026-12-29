@@ -250,22 +250,24 @@ class mkvTextTrack
   public:
     uint32_t streamIndex; // Index in mkv, zero for chapters
     bool zlib;            // Blocks are compressed
+    bool inlineSettings;  // WebM: identifier and settings are the first two lines of the block
     uint32_t headerRepeatSize;
     uint8_t headerRepeat[MKV_MAX_REPEAT_HEADER_SIZE];
     ADM_textTrack track;
-    mkvTextTrack() : streamIndex(0), zlib(false), headerRepeatSize(0)
+    mkvTextTrack() : streamIndex(0), zlib(false), inlineSettings(false), headerRepeatSize(0)
     {
     }
 };
 typedef std::vector<mkvTextTrack> ListOfMkvTextTracks;
 
 bool ADM_mkvCodecToTextKind(const std::string &codec, ADM_textKind *kind);
+bool ADM_mkvWebmVttPayload(const std::string &in, std::string &out);
 bool ADM_mkvInflate(const std::string &in, std::string &out);
 bool ADM_mkvReadString(ADM_ebml_file *parser, uint64_t len, uint64_t maxLen, std::string &out);
 
 #define ADM_MKV_MAX_TRACKS 20
 #define ADM_MKV_MAX_TEXT_TRACKS 200
-#define ADM_MKV_INDEX_VERSION (4) // to validate the index file
+#define ADM_MKV_INDEX_VERSION (5) // to validate the index file
 #define ADM_MKV_INDEX_MAGIC ("MKVINDEX")
 #define ADM_MKV_INDEX_MAGICMARK (0x0123456789ABCDEFull)
 #define ADM_MKV_INDEX_SIZE_LIMIT (1073741824ULL) // max 1GB index file
