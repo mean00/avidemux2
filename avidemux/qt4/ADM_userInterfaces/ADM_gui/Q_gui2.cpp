@@ -2926,6 +2926,7 @@ int UI_Init(int nargc, char **nargv)
     // Hide unhelpful context help buttons on Windows.
     QApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton);
 #endif
+    admSelectQtPlatform(global_argc, global_argv);
     myApplication = new myQApplication(global_argc, global_argv);
     myApplication->setDesktopFileName("org.avidemux.Avidemux");
     myApplication->connect(myApplication, SIGNAL(lastWindowClosed()), myApplication, SLOT(quit()));

@@ -19,3 +19,5 @@ enum QT_LINUX_WINDOW_ENGINE
 };
 
 QT_LINUX_WINDOW_ENGINE admDetectQtEngine();
+bool admQtHasWaylandSurface();                         // true if Qt can provide a wl_surface via public API
+void admSelectQtPlatform(int argc, char *const *argv); // to be called before creating QApplication
