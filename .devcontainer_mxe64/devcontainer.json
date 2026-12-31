@@ -12,8 +12,7 @@
    */
   "mounts": [
     "source=extensionCache,target=/root/.vscode-server/extensions,type=volume",
-    "source=/run/udev,target=/run/udev,type=bind,consistency=delegated",
-    "source=/opt/mxe,target=/opt/mxe,type=bind"
+    "source=/run/udev,target=/run/udev,type=bind,consistency=delegated"
   ],
   /* follow the commands of Dockerfile to create the container
    */
@@ -30,7 +29,7 @@
   "extensions": [],
   /* start the container with privileged mode, otherwise the devices cannot be accessed on the Docker image.
    */
-  "runArgs": ["--privileged", "--name", "avidemux_mxe","--userns=keep-id"],
+  "runArgs": ["--privileged", "--name", "avidemux_mxe", "--userns=keep-id"],
   /* --device=/dev/alpha:/dev/beta
    */
   "remoteUser": "mxe",
@@ -39,5 +38,5 @@
       "containerInactivityTimeout": "180m"
     }
   }
-/*  "postCreateCommand": "bash .devcontainer_mxe64/post-create.sh" */
+  /*  "postCreateCommand": "bash .devcontainer_mxe64/post-create.sh" */
 }
