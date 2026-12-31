@@ -7,7 +7,7 @@ index 7494ae59..fd9571be 100644
  		},
  		bs:              internalbackoff.DefaultExponential,
 -		idleTimeout:     30 * time.Minute,
-+		idleTimeout:     90 * time.Minute,
++		idleTimeout:     240 * time.Minute,
  		defaultScheme:   "dns",
  		maxCallAttempts: defaultMaxCallAttempts,
  	}
