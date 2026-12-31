@@ -151,7 +151,7 @@ EOF
 RUN cd /opt && git clone https://github.com/mxe/mxe.git && cd mxe \
     && echo "MXE_TARGETS := x86_64-w64-mingw32.shared" > settings.mk \
     && echo "JOBS := 2" >> settings.mk \
-    && echo "MXE_SILENT_NO_NETWORK :=" >> settings.mk
+    && echo "MXE_SILENT_NO_NETWORK :=" >> settings.mk 
 
 WORKDIR /opt/mxe
 
@@ -233,6 +233,8 @@ RUN sed -i 's/-DFEATURE_{clang,linguist,qdoc}=ON/-DFEATURE_clang=OFF -DFEATURE_l
 # TO DO MANUALLY RUN export MAKEFLAGS="-j4" && \
  # TO DO MANUALLY (make qt6-qttools  || (cat /opt/mxe/log/qt6-qttools_x86_64-pc-linux-gnu | tail -n 100 && exit 1)) && echo Done
 #  qt6-qttools && echo Done
+RUN export MAKEFLAGS="-j4" && cd /opt/mxe && make \
+  qt6-qttools qt6-qtdeclarative 
 
 ENV PATH="/opt/mxe/usr/bin:/usr/local/bin:/opt/mxe/bin:/opt/mxe/usr/x86_64-pc-linux-gnu/qt6/bin/:${PATH}"
 
