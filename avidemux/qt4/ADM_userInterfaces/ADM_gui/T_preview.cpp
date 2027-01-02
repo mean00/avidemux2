@@ -18,8 +18,10 @@
 #include <QApplication>
 #include <QFrame>
 #include <QImage>
+#include <QLibraryInfo>
 #include <QPaintEngine>
 #include <QPainter>
+#include <QVersionNumber>
 #include <QWindow>
 #include <QMainWindow>
 #include "ADM_qtx.h"
@@ -228,9 +230,12 @@ void UI_QT4VideoWidget(QFrame *host)
         if (videoWindow->windowHandle() && QuiMainWindows && QuiMainWindows->windowHandle())
         {
             videoWindow->windowHandle()->setParent(QuiMainWindows->windowHandle());
-            // Hook main window layout events to force Wayland subsurface alignment when parents dynamically map and
-            // shift
-            QuiMainWindows->installEventFilter(videoWindow);
+            // Hook layout events to force Wayland subsurface alignment when parents dynamically map and shift.
+            // Watching the main window alone is not enough: it gets them before the layout has been applied, and
+            // the video widget itself doesn't move relative to its parent. Without a paint event following by
+            // chance, the video would stay at an outdated position.
+            for (QWidget *w = videoWindow->parentWidget(); w; w = w->isWindow() ? NULL : w->parentWidget())
+                w->installEventFilter(videoWindow);
         }
     }
     videoWindow->show();
@@ -308,6 +313,41 @@ static void systemWindowInfo_once()
 #else // linux
 typedef struct _XDisplay Display;
 extern "C" Display *XOpenDisplay(const char *display_name);
+/**
+    \fn waylandWindowInfo
+    \brief Get wl_display and wl_surface of a window, myWindowOpaque is left untouched on failure
+*/
+static void waylandWindowInfo(QWindow *handle)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    // Since Qt 6.9 winId() is the wl_surface, no private API needed. It was a mere counter before,
+    // so what matters is the version of Qt we are running with, not the one we were built with.
+    if (QLibraryInfo::version() >= QVersionNumber(6, 9))
+    {
+        auto *waylandApp = qApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (waylandApp)
+        {
+            myDisplay = waylandApp->display();
+            myWindowOpaque = reinterpret_cast<void *>(handle->winId());
+        }
+        return;
+    }
+#endif
+#ifdef USE_NATIVE_API
+    ADM_info("Trying to obtain QPlatformNativeInterface pointer.\n");
+    QPlatformNativeInterface *native = currentQApplication()->platformNativeInterface();
+    if (native)
+    {
+        myDisplay = native->nativeResourceForIntegration("display");
+        myWindowOpaque = native->nativeResourceForWindow("surface", handle);
+        ADM_info("Got native interface, pointer to wl_surface: %p\n", myWindowOpaque);
+    } else
+    {
+        ADM_warning("Cannot obtain QPlatformNativeInterface pointer!\n");
+    }
+#endif
+}
+
 static void systemWindowInfo_once()
 {
     // Always refresh surface and system IDs
@@ -337,33 +377,25 @@ static void systemWindowInfo_once()
     break;
     case QT_WAYLAND_ENGINE: {
         mySystemWindowId = 0;
-#ifdef USE_NATIVE_API
-        QPlatformNativeInterface *native = currentQApplication()->platformNativeInterface();
-        if (native && videoWindow)
+        myWindowOpaque = NULL;
+        if (videoWindow)
         {
             videoWindow->winId(); // Force handle creation
             if (videoWindow->windowHandle())
-            {
-                if (!myDisplay)
-                {
-                    myDisplay = native->nativeResourceForIntegration("display");
-                }
-                struct wl_surface *wlSurface = static_cast<struct wl_surface *>(
-                    native->nativeResourceForWindow("surface", videoWindow->windowHandle()));
-                myWindowOpaque = wlSurface;
-            }
-            else
-            {
-                myWindowOpaque = NULL;
-            }
+                waylandWindowInfo(videoWindow->windowHandle());
         }
-        else
+        static bool warned = false;
+        if (!myWindowOpaque && !warned)
         {
-            myWindowOpaque = NULL;
-        }
-#else
-        myWindowOpaque = NULL;
+            warned = true;
+            ADM_warning("No wl_surface for the video window, accelerated video display will not work on Wayland. "
+                        "Built with Qt %s, running with Qt %s, Qt private API "
+#ifndef USE_NATIVE_API
+                        "not "
 #endif
+                        "available at build time.\n",
+                        QT_VERSION_STR, qVersion());
+        }
     }
     break;
     default:
