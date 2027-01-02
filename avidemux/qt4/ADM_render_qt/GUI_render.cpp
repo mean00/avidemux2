@@ -184,6 +184,16 @@ uint8_t renderDisplayResize(uint32_t w, uint32_t h, float zoom)
             renderContext.lastZoom = ZOOM_1_1;
             if (w && h)
             {
+                // While the video widget has zero size (no video loaded), it is hidden. On Wayland, older Qt versions
+                // destroy the surface of hidden widgets, resize it first so that the renderer gets a valid one.
+                if (QT_WAYLAND_ENGINE == admDetectQtEngine())
+                {
+                    MUI_updateDrawWindowSize(renderContext.draw, (uint32_t)((float)w * zoom),
+                                             (uint32_t)((float)h * zoom));
+                    // Resizing processes events. If this resulted in another call, the newer one has done the job.
+                    if (renderer || renderContext.phyW != w || renderContext.phyH != h)
+                        return 1;
+                }
                 spawnRenderer();            // which check if we use it later ?
                 renderer->changeZoom(zoom); // force change zoom
             }
